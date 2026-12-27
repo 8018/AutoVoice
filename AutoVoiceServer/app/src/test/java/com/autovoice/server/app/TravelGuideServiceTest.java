@@ -28,6 +28,21 @@ class TravelGuideServiceTest {
     private static final ObjectMapper JSON = new ObjectMapper();
     private static final SessionContext CONTEXT = new SessionContext("s-travel", "zh-CN", Map.of());
 
+    @Test void invalidDaysDoNotReserveTasks() {
+        try (var service = new TravelGuideService(new OkHttpClient(), "key", "llm",
+                "https://example.org/search", "https://example.org/chat")) {
+            for (var days : List.of(SlotValue.number(1.5), SlotValue.number(3.1), SlotValue.number(0),
+                    SlotValue.number(4), SlotValue.stringValue("2"), new SlotValue("string", 2, null),
+                    new SlotValue("number", 4294967297L, null))) {
+                var intent = Intent.of("1.0", "travel", "plan_guide", Map.of(
+                        "city", SlotValue.stringValue("北京"), "days", days), 1, "llm.plan_travel", null);
+                service.prepare(Reply.ofAction(intent, "攻略"), "北京攻略", CONTEXT, "u", OnlineAudioSink.NOOP);
+                assertEquals(0, service.activeTasks(), days.toString());
+                assertEquals(0, service.pendingExpirations());
+            }
+        }
+    }
+
     @Test void waitsForBusinessAdmissionThenStreamsSearchGroundedMarkdown() throws Exception {
         try (MockWebServer search = new MockWebServer(); MockWebServer llm = new MockWebServer()) {
             search.start();
@@ -158,6 +173,7 @@ class TravelGuideServiceTest {
         try (TravelGuideService service = new TravelGuideService(new OkHttpClient(), "key", "llm",
                 "https://example.org/search", "https://example.org/chat")) {
             assertSame(malformed, service.prepare(malformed, "北京攻略", CONTEXT, "u-3", OnlineAudioSink.NOOP));
+            assertEquals(0, service.activeTasks());
             service.admit(CONTEXT, "u-3");
         }
     }

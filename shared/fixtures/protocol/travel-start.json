@@ -30,7 +30,16 @@
         "domain" : "travel",
         "intent" : "plan_guide",
         "schemaVersion" : "1.0",
-        "slots" : { },
+        "slots" : {
+          "city" : {
+            "type" : "string",
+            "value" : "杭州"
+          },
+          "days" : {
+            "type" : "number",
+            "value" : 2.0
+          }
+        },
         "source" : "llm.plan_travel"
       },
       "kind" : "action",

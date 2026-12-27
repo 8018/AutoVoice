@@ -248,7 +248,7 @@
             "required": ["type", "value"],
             "properties": {
               "type": { "const": "number" },
-              "value": { "type": "number", "minimum": 1, "maximum": 3 }
+              "value": { "type": "integer", "minimum": 1, "maximum": 3 }
             }
           }
         }

@@ -1,6 +1,7 @@
 package com.autovoice.server.gateway;
 
 import com.autovoice.server.contracts.Intent;
+import com.autovoice.server.contracts.SlotValue;
 import com.autovoice.server.contracts.dialogue.LlmProvider;
 import com.autovoice.server.businesscatalog.NavigationTurns;
 import com.autovoice.server.businesscatalog.NewsSlot;
@@ -195,7 +196,8 @@ class GatewayProtocolConformanceTest {
                     @Override public void append(byte[] pcm) { }
 
                     @Override public CompletableFuture<OnlineSpeechResult> finish() {
-                        Intent intent = Intent.of("1.0", "travel", "plan_guide", Map.of(), 1.0,
+                        Intent intent = Intent.of("1.0", "travel", "plan_guide", Map.of(
+                                "city", SlotValue.stringValue("杭州"), "days", SlotValue.number(2)), 1.0,
                                 "llm.plan_travel", null);
                         return CompletableFuture.completedFuture(new OnlineSpeechResult(
                                 Reply.ofAction(intent, "Generating your travel guide"), "plan a trip"));
@@ -221,6 +223,7 @@ class GatewayProtocolConformanceTest {
             handler.handleMessage(s, new BinaryMessage(new byte[]{5}));
             handler.handleMessage(s, new TextMessage(audioEnd(sid)));
             awaitReplyFor(s, "seg-travel-1");
+            assertTrue(admitted.get() == 0, "travel generation must wait for travel_start");
             handler.handleMessage(s, new TextMessage(frame("travel_start",
                     Map.of("segmentId", "seg-travel-1", "utteranceId", "utt-travel-1"))));
             awaitFrame(s, "travel document complete",

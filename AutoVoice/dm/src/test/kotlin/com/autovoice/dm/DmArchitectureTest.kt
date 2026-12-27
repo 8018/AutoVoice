@@ -1,5 +1,7 @@
 package com.autovoice.dm
 
+import com.autovoice.business.api.OperationId
+import com.autovoice.voicecore.Intent
 import java.io.File
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
@@ -7,19 +9,62 @@ import org.junit.jupiter.api.Test
 
 /** Machine-checkable architectural constraints for the DM kernel. */
 class DmArchitectureTest {
-    private fun sources() = File("src/main/kotlin").walkTopDown()
-        .filter { it.isFile && it.extension == "kt" }
-        .map { it to it.readText().lowercase() }
-        .toList()
+    private class WindowBranch { fun decide(intent: Intent) = intent.domain == "window" }
+    private class NavigationBranch { fun decide(intent: Intent) = intent.domain == "navigation" }
+    private class ActionBranch { fun decide(intent: Intent) = intent.intent == "power_on" }
+    private class WindowHelper { fun decide(intent: Intent) = intent.isWindowPower() }
+    private class StopHelper { fun decide(intent: Intent) = intent.isNavigationStop() }
+    private class OperationBranch { fun operation() = OperationId.WINDOW_POWER_ON }
+    private class Forwarder {
+        // Forward window, navigation and news without branching.
+        fun forward(intent: Intent) = intent
+        fun unknown(intent: Intent) = intent.isUnknown()
+        fun exit() = OperationId.CONVERSATION_EXIT_CHAT
+        val domain = "generic"
+        fun listenWindow() = domain
+    }
+
+    @Test
+    fun `detects business decisions but permits forwarding and dialogue control`() {
+        fun violations(type: Class<*>) = DmBytecodeBoundary.violations(
+            type.getResourceAsStream("/" + type.name.replace('.', '/') + ".class")!!.use { it.readBytes() }
+        )
+        for (type in listOf(WindowBranch::class.java, NavigationBranch::class.java, ActionBranch::class.java,
+                WindowHelper::class.java, StopHelper::class.java, OperationBranch::class.java)) {
+            assertTrue(violations(type).isNotEmpty(), type.name)
+        }
+        assertTrue(violations(Forwarder::class.java).isEmpty())
+    }
 
     @Test
     fun `AC-ARCH-3 DM contains no domain branches or domain state`() {
-        val banned = listOf("navigation", "news", "climate", "travel", "awaitingnews", "newswaiting")
-        for ((file, text) in sources()) {
-            for (term in banned) {
-                assertFalse(text.contains(term), "${file.name} contains domain term $term")
-            }
+        val classes = System.getProperty("dm.mainClasses").split(File.pathSeparatorChar)
+            .flatMap { File(it).walkTopDown().filter { f -> f.isFile && f.extension == "class" }.toList() }
+        assertTrue(classes.isNotEmpty(), "Missing compiled DM production classes")
+        val violations = classes.flatMap { DmBytecodeBoundary.violations(it.readBytes()) }
+        assertTrue(violations.isEmpty(), violations.joinToString("\n"))
+
+        val sources = File("src/main").walkTopDown().filter { it.extension in setOf("kt", "java") }
+        for (file in sources) {
+            val term = domainTerm(file.readText())
+            assertTrue(term == null, "$file contains domain term $term")
         }
+    }
+
+    @Test
+    fun `domain state check preserves strings and ignores comments and listening windows`() {
+        assertTrue(domainTerm("/* navigation */ val listenWindow = 1 // news") == null)
+        assertTrue(domainTerm("val url = \"https://host\"; val awaitingNews = true") != null)
+        assertTrue(domainTerm("val marker = \"/*\"; val state = \"travel\"") != null)
+        assertTrue(domainTerm("val windowPower = true") != null)
+    }
+
+    private fun domainTerm(source: String): String? {
+        // Match quoted tokens first so comment delimiters inside literals remain ordinary text.
+        val token = Regex("""(?s)"{3}.*?"{3}|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])'|//[^\r\n]*|/\*.*?\*/""")
+        val code = token.replace(source) { if (it.value.startsWith('/')) " " else it.value }.lowercase()
+        return listOf("navigation", "news", "climate", "travel", "awaitingnews", "newswaiting",
+            "windowpower", "window_power", "awaitingwindow", "windowwaiting").firstOrNull { it in code }
     }
 
     @Test
