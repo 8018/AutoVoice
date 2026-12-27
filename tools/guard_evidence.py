@@ -12,17 +12,42 @@ BUILDS = {"android": "AutoVoice", "server": "AutoVoiceServer"}
 TYPES = ("com.autovoice.safety.ContentRules", "com.autovoice.protocol.navigation.NavigationWire")
 
 
+def code_only(text):
+    """Remove literals/comments, retaining code in nested Kotlin templates."""
+    tokens = re.compile(r'//|/\*|\*/|"""|"|\x27|\$\{|[{}]|\\\\.|\n')
+    stack = ['code']
+    start = 0
+    result = []
+    for token in tokens.finditer(text):
+        value, mode = token[0], stack[-1]
+        if mode == 'code':
+            if value in ('//', '/*', '"""', '"', "'"):
+                result.append(text[start:token.start()])
+                stack.append(value)
+            elif len(stack) > 1 and value == '{':
+                stack.append('code')
+            elif len(stack) > 1 and value == '}':
+                stack.pop()
+                if stack[-1] != 'code':
+                    result.append(text[start:token.start()])
+        elif mode in ('"', '"""') and value == '${':
+            stack.append('code')
+            start = token.end()
+        elif mode == '/*' and value == '/*':
+            stack.append('/*')
+        elif value == {'//': '\n', '/*': '*/'}.get(mode, mode):
+            stack.pop()
+            if stack[-1] == 'code':
+                start = token.end()
+    if stack[-1] == 'code':
+        result.append(text[start:])
+    return ' '.join(result)
+
+
 def source_types(source):
     # javac and kotlinc inline public constants. Imports (including aliases and
     # static imports) and qualified names survive only in the source.
-    # Keep Kotlin template expressions: both ordinary and raw strings can
-    # compile down to just an ldc, with no reference in the constant pool.
-    def expression(match):
-        text = match[0]
-        if text.startswith('"') and '${' in text:
-            return ' '.join(re.findall(r'\$\{([^}]*)}', text))
-        return ' '
-    source = re.sub(r'(?s)/\*.*?\*/|//[^\n]*|""".*?"""|"(?:\\.|[^"\\])*"', expression, source)
+    source = code_only(source)
     source = re.sub(r'\s*\.\s*', '.', source.replace('`', ''))
     package = re.search(r'\bpackage\s+([\w.]+)', source)
     found = set()

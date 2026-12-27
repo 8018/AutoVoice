@@ -10,6 +10,8 @@ class EvidenceTest(unittest.TestCase):
         for source, build, module, code in [
             ('fun refusal() = "${com.autovoice.safety.ContentRules.REFUSAL}"', 'android', ':dm', 'A26'),
             ('fun raw() = """${com.autovoice.safety.ContentRules.REFUSAL}"""', 'android', ':dm', 'A26'),
+            ('fun nested(b: Boolean) = "${if (b) "ok" else com.autovoice.safety.ContentRules.REFUSAL}"',
+             'android', ':dm', 'A26'),
             ('fun invoke() = com.autovoice.safety.ContentRules.classify("test")', 'android', ':dm', 'A26'),
             ('import com.autovoice.protocol.navigation.NavigationWire as Wire\nval v = Wire.CAPABILITY',
              'android', ':business', 'A26'),
