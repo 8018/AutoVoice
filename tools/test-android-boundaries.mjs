@@ -123,16 +123,18 @@ gradle.projectsEvaluated {
     ["worker-custom", "A04", ":business", "anotherTest"],
     ["worker-late", "A04", ":business", "test", ":business:test"],
     ["assets-variable", "B06", ":app"], ["res-provider", "B06", ":app"],
+    // Warm the real merge first. An extra AGP asset set can leave tracked inputs unchanged.
+    ["assets-owned", null, ":app", "", ":app:mergeOpenDebugAssets"],
     ["assets-variant", "B06", ":app", "", ":app:mergeOpenDebugAssets"],
     ["res-variant", "B06", ":app", "", ":app:packageOpenDebugResources"],
     ["java-res-task", "B06", ":app", "", ":app:processOpenDebugJavaRes"],
-    ["ports", null], ["coordinate", "A07"], ["file", "A04"],
+    ["ports", null, ":business", "", "verifyPortConsumers"], ["coordinate", "A07"], ["file", "A04"],
     ["test-compile", "A06", ":business", "testCompileClasspath"],
     ["test-runtime", "A06", ":tts", "testRuntimeClasspath"],
     ["test-transitive", "A06", ":business", "testRuntimeClasspath"],
     ["test-network", "A07", ":business", "testRuntimeClasspath"],
   ]) {
-    const args = [expected ? task : "verifyPortConsumers", "-I", dir.slice(cwd.length) + "/negative.gradle", "-PuseIflytekStub=true",
+    const args = [task, "-I", dir.slice(cwd.length) + "/negative.gradle", "-PuseIflytekStub=true",
       "--console=plain", "--max-workers=2"];
     if (process.argv.includes("--offline")) args.push("--offline");
     const result = spawnSync(win ? "cmd.exe" : "./gradlew", win ? ["/d", "/c", "gradlew.bat", ...args] : args,
@@ -140,7 +142,7 @@ gradle.projectsEvaluated {
     const output = result.stdout + result.stderr;
     if (!expected) {
       if (result.status !== 0) throw new Error(output);
-      console.log("Both composition roots compile with explicit :common:api");
+      console.log(probe === "ports" ? "Both composition roots compile with explicit :common:api" : "Owned assets merged before incremental probe");
       continue;
     }
     if (result.status !== 1 || !output.split("\n").some(

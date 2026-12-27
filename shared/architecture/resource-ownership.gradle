@@ -81,6 +81,14 @@ def inspectResources = { p, processing = null ->
 
 allprojects { p ->
     p.tasks.matching(resourceTask).configureEach { task ->
+        if (androidMerge(task)) {
+            // AGP can add variant asset sets without changing sourceFolderInputs.
+            // Validate before Gradle reuses outputs, then recheck late changes at execution.
+            task.outputs.upToDateWhen {
+                inspectResources(p, task)
+                true
+            }
+        }
         task.doFirst { inspectResources(p, task) }
     }
 }
