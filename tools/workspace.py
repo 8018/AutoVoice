@@ -69,6 +69,14 @@ def main():
             if git("rev-list", "-1", tip.decode("ascii"), "--not", "--branches",
                    "--tags", "--remotes", "--glob=refs/archive/*"):
                 parser.error("Preserve unreferenced worktree history before removal")
+    # Status can be clean despite local edits. With -v, both flags together give 's'.
+    for entry in git("ls-files", "-v", "-z", cwd=path).split("\0"):
+        tag = entry[:1]
+        if tag == "S" or tag.islower():
+            parser.error(
+                f"Index flag {tag} on {entry[2:]!r} may hide edits (assume-unchanged or skip-worktree). "
+                f"Run git ls-files -v in {path} and review flagged files with the owner before removal."
+            )
     if git("status", "--porcelain", "--ignored", "-uall", cwd=path):
         parser.error("Modified, untracked or ignored files present. Review and archive first.")
     git("worktree", "remove", str(path))

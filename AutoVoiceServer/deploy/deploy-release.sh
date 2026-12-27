@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # 通用发布脚本：按环境(prod|dev)选择服务名、端口与目标路径。
-# 生产与 dev 共用备份/回滚/就绪检查逻辑，互不干扰。
+# dev 只更新现用邀请制服务，生产保留独立的备份、回滚和就绪检查。
 #
 # 用法: deploy-release.sh <prod|dev> <release_sha> <staging_dir>
 set -Eeuo pipefail
@@ -33,27 +33,21 @@ case "$environment" in
     release_root="/opt/autovoice"
     ;;
   dev)
-    services=(
-      autovoice-dev-skill-manager
-      autovoice-dev-tts
-      autovoice-dev-gateway
-    )
-    ports=(8093 8092 8090)
-    release_root="/opt/autovoice-dev"
+    # workflow_run loads its YAML from the default branch. Accept its staging
+    # location as well as the new dev path, but never activate the retired units.
+    if [[ "$staging_dir" != "/opt/av-invite/incoming/$release_sha" &&
+          "$staging_dir" != "/opt/autovoice-dev/incoming/$release_sha" ]]; then
+      echo "Unexpected dev staging directory" >&2
+      exit 1
+    fi
+    [[ -f /etc/av-invite/active && -s "$staging_dir/deploy_invite.py" &&
+       -s "$staging_dir/release.json" && ! -L "$staging_dir" ]] || {
+      echo "Missing invite installation or verified release inputs" >&2
+      exit 1
+    }
+    exec python3 -I -B "$staging_dir/deploy_invite.py" activate "$release_sha" "$staging_dir"
     ;;
 esac
-
-# dev 与生产同机时，错误的内部 URL 不会表现为连接失败，而会静默读取生产数据。
-# 发布前显式拒绝这种跨环境依赖，避免“dev 三服务都健康”掩盖配置串线。
-if [[ "$environment" == "dev" ]]; then
-  dev_env_file=/etc/autovoice-dev/.env
-  expected_skill_manager_url='SKILL_MANAGER_URL=http://127.0.0.1:8093'
-  if [[ ! -r "$dev_env_file" ]] || ! grep -Fqx "$expected_skill_manager_url" "$dev_env_file"; then
-    echo "Dev deployment refused: $dev_env_file must contain exactly:" >&2
-    echo "  $expected_skill_manager_url" >&2
-    exit 1
-  fi
-fi
 
 if [[ "$staging_dir" != "$release_root/incoming/$release_sha" ]]; then
   echo "Unexpected staging directory: $staging_dir" >&2

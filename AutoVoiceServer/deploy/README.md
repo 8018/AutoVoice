@@ -1,11 +1,13 @@
 # AutoVoice 云端服务部署（生产: 47.94.4.204；dev: 8.153.153.77）
 
-> 本机直发 dev 前，先核实仓库变量 AUTO_DEPLOY_DEV 为 false 且没有在途发布，再核对待发提交、备份和健康检查。下文 GitHub 配置用于维护或恢复旧路径。 参见 [分支与发布流程(dev 工作流)](../../docs/development-workflow.md)。
+> 本机直发 dev 前，先核实仓库变量 AUTO_DEPLOY_DEV 为 false 且没有在途发布，再核对待发提交、备份和健康检查。GitHub 的 Deploy dev 更新现用邀请制服务。 参见 [分支与发布流程(dev 工作流)](../../docs/development-workflow.md)。
 
 业务对话与旅行攻略使用 `deepseek-flash`，显式关闭 thinking，保持语音工具调用链的非思考模式。
 模型名称在服务端代码中固定，修改 `.env` 不会切换该模型；需构建并发布新的服务端程序。
 
-## 语音质量总览（默认关闭）
+## 语音质量总览（旧栈维护说明）
+
+邀请制主机已使用独立代理和进程配置。Deploy dev 会拒绝在该主机执行旧版质量维护操作。
 
 先构建 telemetry-web，再构建 app 的 bootJar。确认管理入口仅向已认证管理员开放，同源代理仅为授权的遥测 GET 请求注入 X-Telemetry-Token，剥离客户端自带凭据。设备上传继续走独立的写入凭据。禁止把管理令牌放入网页或 URL。部署前检查实际生效的数据库路径、磁盘空间及备份可恢复性。
 
@@ -29,29 +31,24 @@ dev 只保留新版页面。先部署包含 QualityClientGuard 的版本，再�
 
 [验收记录](../../docs/99-archive/qa/voice-quality-acceptance.md) · [合成压测及对账](../../tools/voice_quality/README.md)
 
-## Dev 部署栈（独立主机，2026-09-19 起）
+## Dev 邀请制服务
 
-dev 分支工作流见 `docs/development-workflow.md`。dev 栈与生产分别部署在独立主机：
+Deploy dev 仅升级已安装的邀请制主机。不要在该主机运行旧的 `init-dev.sh` 或启用旧网关。三个 Java 服务只监听回环地址，手机使用已配置的 HTTPS/WSS 代理。保留 `/etc/av-invite` 中的应用配置、密钥、代理和现有 systemd 单元。
 
-| 项 | 生产 | dev |
+| 服务 | 产物 | 本机端口 |
 |---|---|---|
-| 根目录 | `/opt/autovoice/` | `/opt/autovoice-dev/` |
-| systemd 服务 | autovoice-gateway / tts / skill-manager | autovoice-dev-gateway / tts / skill-manager |
-| 端口 | 8080 / 8082 / 8083 | 8090 / 8092 / 8093 |
-| .env | `/etc/autovoice/.env` | `/etc/autovoice-dev/.env` |
-| 遥测 SQLite / TTS 缓存 / Skill DB | 生产路径 | 全部 dev 目录独立 |
+| av-invite-skills | skill-manager.jar | 8093 |
+| av-invite-gateway | app.jar | 8090 |
+| av-invite-tts | tts-server.jar | 8092 |
 
-dev 推理服务只监听本机。安全组需放行入方向 TCP 8090（手机测试）。
+1. 从已通过 CI 的 dev 提交构建两个 Web 和三个 JAR。核对内嵌 Web、Classic 与 Omni 模块和 SHA-256。语音路由由网关运行时配置决定。当前 Classic 业务链与实时 Omni 闲聊可以共存，常规 Java 发布保留独立的 RexUniNLU 服务。
+2. 手动从 dev 触发 Deploy dev 时选择 `deploy`。自动触发要求仓库变量 `AUTO_DEPLOY_DEV=true` 且 dev 推送的 CI 成功。启用前停用本机直发，确认没有在途发布。关闭开关不会取消已启动的发布。
+3. GitHub 自动触发时使用默认分支的工作流和目标提交中的脚本。兼容旧工作流的 `/opt/autovoice-dev/incoming/<SHA>` 暂存目录。新版使用 `/opt/av-invite/incoming/<SHA>`。两者均通过 `deploy-release.sh dev` 进入同一邀请制更新程序。旧摘要的 `VOICE_BACKEND` 不代表运行时配置。
+4. 服务器需有 Python 3.6+ 和 sqlite3。更新程序加独占锁，检查邀请制标记、回环地址、端口、磁盘、内存、运行进程和三包清单。从三个活动 JVM 的启动参数确认同一安装目录。校验失败时停止。
+5. 在 `/opt/av-invite/backups/pre-<SHA>-*` 保存原三包、网关检查点和邀请、技能、遥测 SQLite 在线备份。逐库执行 quick_check。依次更新技能管理、网关、TTS，检查服务状态、端口、网关本机 `/health/ready` 的 200 响应和检查点水位。仅成功后清理该提交的暂存目录。定期核对备份占用与保留计划。
+6. 激活失败时只回退已替换的 JAR 并重启对应服务。保留新增数据和撤销记录。若 SSH 超时或回退失败，先核对进程、包摘要和检查点，再决定是否人工干预。不要直接覆盖数据库或恢复旧检查点。
 
-### 首次初始化（服务器上，root）
-
-```bash
-# 本机：把本目录脚本与 unit 文件上传服务器（或 clone 仓库后进入 AutoVoiceServer/deploy）
-bash init-dev.sh
-vi /etc/autovoice-dev/.env          # 只复制密钥；端口、URL、目录必须保留 dev 模板值
-systemctl enable --now autovoice-dev-gateway autovoice-dev-tts autovoice-dev-skill-manager
-systemctl status autovoice-dev-gateway
-```
+在本目录执行 `python3 -B -m unittest test_deploy_invite`，使用临时目录及 SQLite 验证升级与回退。测试不连接服务器。
 
 ### GitHub 侧配置（deploy-dev.yml）
 
@@ -62,15 +59,6 @@ systemctl status autovoice-dev-gateway
 - Secret `DEV_SSH_KNOWN_HOSTS`：服务器 known_hosts 记录
 - 必填 Variable `DEV_SSH_HOST`（dev 专用主机）、可选 `DEV_SSH_USER`（默认 `root`）、
   `DEV_SSH_PORT`（默认 `22`）
-
-仅恢复自动发布时，先停用本机发布并确认并发任务已结束，再开启仓库变量 AUTO_DEPLOY_DEV。发布脚本
-`deploy-release.sh dev` 与生产共用备份/回滚逻辑，失败只回滚 dev 栈。
-只有 `dev` 分支 push 产生的 CI 会触发部署，PR 自身的 CI 不会重复发布。dev 与生产
-使用各自的主机和并发组，部署互不阻塞。
-脚本会在替换 jar 前校验
-`SKILL_MANAGER_URL=http://127.0.0.1:8093`；若误指向生产 8083，发布立即失败，
-不会重启任何服务。dev Skill 配置需通过 8093 管理面板独立维护；首次需要同款 Skill 时，
-可从生产只读导出后导入 dev，后续修改互不影响。
 
 ### 部署密钥（为本机生成 + 安装到服务器）
 

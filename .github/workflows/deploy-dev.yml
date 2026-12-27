@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       quality_action:
-        description: Dev voice quality only (no release upload, no TTS or skill restart)
+        description: Deploy invite services or select a legacy maintenance action
         type: choice
         default: deploy
         options: [deploy, preflight, https, enable, verify, disable]
@@ -16,14 +16,6 @@ on:
         description: Update only the dev NLU service, leaving Java services running
         type: boolean
         default: false
-      voice_backend:
-        description: Online speech backend compiled into gateway
-        required: true
-        default: omni
-        type: choice
-        options:
-          - classic
-          - omni
   workflow_run:
     workflows: [CI]
     types: [completed]
@@ -75,6 +67,8 @@ jobs:
           remote=(ssh -T -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes \
               -o "UserKnownHostsFile=$dir/hosts" -o ConnectTimeout=20 -o ServerAliveInterval=20 \
               -i "$dir/key" -p "$PORT" "$LOGIN@$HOST")
+          # These maintenance commands target the retired stack and its proxy.
+          "${remote[@]}" 'test ! -e /etc/av-invite/active || { echo "Legacy maintenance unavailable on invite host" >&2; exit 1; }'
           if [[ "$ACTION" == https ]]; then
             source AutoVoiceServer/deploy/quality-https.sh
           elif [[ "$ACTION" == preflight ]]; then
@@ -112,7 +106,7 @@ jobs:
           done
 
   deploy:
-    name: Build and deploy dev stack
+    name: Build and deploy invite-only dev stack
     if: >-
       (github.event_name == 'workflow_dispatch' && inputs.quality_action == 'deploy') ||
       (github.event.workflow_run.conclusion == 'success' &&
@@ -129,7 +123,6 @@ jobs:
       DEPLOY_USER: ${{ vars.DEV_SSH_USER || 'root' }}
       DEPLOY_PORT: ${{ vars.DEV_SSH_PORT || '22' }}
       DEPLOY_NLU: ${{ inputs.nlu_only || inputs.deploy_nlu || vars.DEPLOY_REX_NLU == 'true' }}
-      VOICE_BACKEND: ${{ github.event_name == 'workflow_dispatch' && inputs.voice_backend || vars.VOICE_BACKEND || 'omni' }}
 
     steps:
       - name: Require dev for manual deployments
@@ -140,14 +133,15 @@ jobs:
 
       - name: Require configured dev host
         run: |
-          if [[ -z "$DEPLOY_HOST" ]]; then
-            echo "::error::Configure DEV_SSH_HOST in the dev environment."
+          if [[ "$DEPLOY_HOST" != 8.153.153.77 || ! "$DEPLOY_PORT" =~ ^[0-9]+$ ]]; then
+            echo "::error::Check the invite dev host and SSH port."
             exit 1
           fi
 
       - uses: actions/checkout@v7
         with:
           ref: ${{ env.DEPLOY_SHA }}
+          persist-credentials: false
 
       - uses: actions/setup-node@v7
         with:
@@ -226,10 +220,11 @@ jobs:
             -o "UserKnownHostsFile=$RUNNER_TEMP/autovoice-ssh/known_hosts"
           )
           TARGET="$DEPLOY_USER@$DEPLOY_HOST"
-          STAGING_DIR="/opt/autovoice-dev/incoming/$DEPLOY_SHA"
+          STAGING_DIR="/opt/av-invite/incoming/$DEPLOY_SHA"
 
           source AutoVoiceServer/deploy/ssh-retry.sh
 
+          ssh "${SSH_ARGS[@]}" "$TARGET" 'test -f /etc/av-invite/active'
           source AutoVoiceServer/deploy/upload-release-chunks.sh
           if [[ "${{ inputs.nlu_only }}" != true ]]; then
             upload_release_chunks "$TARGET" "$STAGING_DIR" \
@@ -252,6 +247,12 @@ jobs:
             ssh "${SSH_ARGS[@]}" "$TARGET" "bash '$STAGING_DIR/install-dev.sh'"
           fi
 
+      - name: Reject a superseded dev commit before activation
+        if: ${{ !inputs.nlu_only }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: test "$(gh api "repos/$GITHUB_REPOSITORY/branches/dev" --jq .commit.sha)" = "$DEPLOY_SHA"
+
       - name: Activate release
         if: ${{ !inputs.nlu_only }}
         shell: bash
@@ -269,12 +270,12 @@ jobs:
             -o "UserKnownHostsFile=$RUNNER_TEMP/autovoice-ssh/known_hosts"
           )
           TARGET="$DEPLOY_USER@$DEPLOY_HOST"
-          STAGING_DIR="/opt/autovoice-dev/incoming/$DEPLOY_SHA"
+          STAGING_DIR="/opt/av-invite/incoming/$DEPLOY_SHA"
           source AutoVoiceServer/deploy/ssh-retry.sh
           # Activation has unknown outcome if the connection drops, so bound it but never replay it.
           retry_ssh_operation 1 300 "Activate dev release" \
             ssh "${SSH_ARGS[@]}" "$TARGET" \
-              "VOICE_BACKEND='$VOICE_BACKEND' bash '$STAGING_DIR/deploy-release.sh' 'dev' '$DEPLOY_SHA' '$STAGING_DIR'"
+              "bash '$STAGING_DIR/deploy-release.sh' 'dev' '$DEPLOY_SHA' '$STAGING_DIR'"
 
       - name: Deployment summary
         if: success() && !inputs.nlu_only
@@ -284,6 +285,6 @@ jobs:
             echo
             echo "- Commit: \`$DEPLOY_SHA\`"
             echo "- Host: \`$DEPLOY_HOST\`"
-            echo "- Voice backend: \`$VOICE_BACKEND\`"
-            echo "- Services: dev gateway, dev TTS, dev skill manager (8090/8092/8093)"
+            echo "- Speech configuration preserved on host (Classic and Omni packaged)"
+            echo "- Services: av-invite-skills, av-invite-gateway, av-invite-tts (8093/8090/8092)"
           } >> "$GITHUB_STEP_SUMMARY"

@@ -51,4 +51,16 @@ grep -Fq 'install_guard autovoice-gateway 40% 50% 100' "$guard_script"
 
 grep -Fq 'install -d -m 0700 /etc/autovoice-dev' "$repo_root/AutoVoiceServer/deploy/init-dev.sh"
 
+# The default branch also calls this dispatcher. Dev must terminate in the
+# invite activator before any legacy or production service changes.
+grep -Fq 'exec python3 -I -B "$staging_dir/deploy_invite.py" activate' "$release_script"
+grep -Fq 'deploy_invite.py' "$upload_script"
+grep -Fq 'set -- "$@" "$script" "$manifest"' "$upload_script"
+grep -Fq 'test -f /etc/av-invite/active' "${workflows[1]}"
+grep -Fq 'STAGING_DIR="/opt/av-invite/incoming/$DEPLOY_SHA"' "${workflows[1]}"
+if grep -Eq 'voice_backend|VOICE_BACKEND' "${workflows[1]}"; then
+  echo "Dev speech selection belongs to the running gateway configuration." >&2
+  exit 1
+fi
+
 echo "Dedicated deployment hosts, bounded SSH retries, capacity checks and resource guards verified."

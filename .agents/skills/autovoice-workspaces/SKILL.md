@@ -17,10 +17,17 @@ description: 在 AutoVoice 开发、独立评审、交接或收尾时使用。�
 python tools/workspace.py create claude-263-engine --branch claude/263-engine
 ```
 
-跨机续做时，先在另一台电脑的主克隆检查工作树列表和本地分支。仅在本地还没有该任务分支时执行下面的示例。已有本地分支时，确认分支状态后在原工作树续做，或在未被检出时使用 `git worktree add <目录> <本地分支>`。
+首次跨机交接前，注意 `create` 使用 `--no-track`，新分支没有上游。交出方先确认当前分支和待交接提交。仅在获准推送后，执行以下命令，将上游设为同名远端任务分支，核对并记录分支名、本地和远端的完整 SHA。两者不一致时暂停交接。
 
 ```sh
-git fetch origin
+git push -u origin claude/263-engine
+git rev-parse HEAD
+git ls-remote --exit-code origin refs/heads/claude/263-engine
+```
+
+接手方先在另一台电脑的主克隆检查工作树列表和本地分支。`git fetch origin` 后，用 `git rev-parse origin/claude/263-engine` 核对交接记录中的完整 SHA，一致后再续做。仅在本地还没有该任务分支时执行下面的示例。已有本地分支时，确认分支状态后在原工作树续做，或在未被检出时使用 `git worktree add <目录> <本地分支>`。
+
+```sh
 git worktree add --track -b claude/263-engine ../AutoVoice-worktrees/claude-263-engine origin/claude/263-engine
 ```
 
@@ -34,7 +41,11 @@ git worktree add --track -b claude/263-engine ../AutoVoice-worktrees/claude-263-
 
 ## 收尾
 
-获准清理后，先向负责人确认任务已结束，检查会话、终端、构建进程和任务看板。核对 `git status --ignored`、历史与报告归档，保留有疑问的目录。退出目标目录，从主克隆执行：
+获准清理后，先向负责人确认任务已结束，检查会话、终端、构建进程和任务看板。核对历史与报告归档，保留有疑问的目录。
+
+在目标工作树运行 `git status --ignored` 和 `git ls-files -v`。后者的小写标记表示 `assume-unchanged`，`S` 表示 `skip-worktree`，`s` 表示两者同时存在。这些标记可能隐藏本地编辑，即使状态为空，脚本也会拒绝清理。保留工作树和索引，请负责人核对并备份本地文件。不要为通过检查自动取消标记、重写索引或覆盖文件。
+
+确认无疑后退出目标目录，从主克隆执行以下命令。
 
 ```sh
 python tools/workspace.py remove claude-263-engine --inactive

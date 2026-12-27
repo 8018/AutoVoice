@@ -56,6 +56,26 @@ jobs:
             echo "$group=true" >> "$GITHUB_OUTPUT"
           done
 
+  workspace-regression:
+    name: Workspace regression (${{ matrix.os }})
+    needs: changes
+    if: needs.changes.outputs.shared_or_ci == 'true'
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: git --version
+      - run: python -B tools/test-workspace.py -v
+
   architecture-guard:
     name: Architecture guard (cross-Agent boundaries & ratchets)
     needs: changes
@@ -106,8 +126,11 @@ jobs:
             npm --prefix "AutoVoiceServer/$web" ci
             npm --prefix "AutoVoiceServer/$web" run build
           done
-          (cd AutoVoiceServer && ./gradlew :app:bootJar :skill-manager:bootJar -PrequireWebAssets=true)
+          (cd AutoVoiceServer && ./gradlew :app:bootJar :skill-manager:bootJar :tts-server:bootJar -PrequireWebAssets=true)
           python3 -B tools/verify-packaged-web.py
+          python3 -I -B AutoVoiceServer/deploy/deploy_invite.py prepare "$GITHUB_SHA" \
+            AutoVoiceServer/app/build/libs/app.jar AutoVoiceServer/tts-server/build/libs/tts-server.jar \
+            AutoVoiceServer/skill-manager/build/libs/skill-manager.jar
 
   schema-fixtures:
     name: Schema fixtures
@@ -180,7 +203,7 @@ jobs:
         if: env.RUN_SCHEMA == 'true'
         working-directory: AutoVoiceServer/deploy
         run: |
-          python3 -B -m unittest test_dev_quality
+          python3 -B -m unittest test_dev_quality test_deploy_invite
           bash -n install-quality-https.sh
           bash -n quality-https.sh
           bash verify-deploy-workflows.sh
@@ -229,7 +252,8 @@ jobs:
           bash deploy/verify-deploy-workflows.sh
           test "$(grep -c '^SKILL_MANAGER_URL=' deploy/env.example-dev)" -eq 1
           grep -Fqx 'SKILL_MANAGER_URL=http://127.0.0.1:8093' deploy/env.example-dev
-          grep -Fq "expected_skill_manager_url='SKILL_MANAGER_URL=http://127.0.0.1:8093'" deploy/deploy-release.sh
+          grep -Fq "'autovoice.skill-manager.url': 'http://127.0.0.1:8093'" deploy/deploy_invite.py
+          (cd deploy && python3 -B -m unittest test_deploy_invite)
       - name: Run server tests and build
         if: env.RUN_SERVER == 'true'
         env:
@@ -408,7 +432,7 @@ jobs:
     name: Android tests, lint and build
     # Preserve the existing required status name for dev/main. This aggregate
     # also rejects missing path flags and unexpected skips of independent jobs.
-    needs: [changes, android-test-and-apk, android-lint-and-manifest, architecture-guard, gateway-protocol-conformance, android-navigation-replay]
+    needs: [changes, android-test-and-apk, android-lint-and-manifest, architecture-guard, gateway-protocol-conformance, android-navigation-replay, workspace-regression]
     if: always()
     runs-on: ubuntu-latest
     steps:
@@ -440,6 +464,11 @@ jobs:
         run: |
           node --test tools/ci-architecture-gate.test.mjs
           node tools/ci-architecture-gate.mjs
+      - name: Require both workspace platforms for shared or CI changes
+        if: needs.changes.outputs.shared_or_ci == 'true'
+        env:
+          WORKSPACE_RESULT: ${{ needs.workspace-regression.result }}
+        run: test "$WORKSPACE_RESULT" = success
 
   android-navigation-replay:
     name: Android navigation replay (82 variants)
