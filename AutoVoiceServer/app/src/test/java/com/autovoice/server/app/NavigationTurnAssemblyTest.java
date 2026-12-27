@@ -92,7 +92,7 @@ class NavigationTurnAssemblyTest {
             assertInstanceOf(StageGate.Revoked.class,assertThrows(CompletionException.class,result::join).getCause());
             var field = NavigationTurnService.class.getDeclaredField("snapshots");
             field.setAccessible(true);
-            assertTrue(((Map<?,?>) field.get(service)).isEmpty());
+            assertEquals(0, ((NavigationSnapshotStore<?>) field.get(service)).size());
         }
     }
 
@@ -269,17 +269,17 @@ class NavigationTurnAssemblyTest {
         var summary = BusinessTurn.parse(Map.of("turnId", "input", "history", List.of(),
                 "domains", Map.of("navigation", Map.of("status", "ACTIVE"))), "input");
         var context = new SessionContext("s", "zh-CN", Map.of(BusinessTurn.FIELD, summary));
-        assertFalse(NavigationTurnService.editingPlace(context, text));
-        assertEquals(editing, NavigationTurnService.editingPlace(context.withAttr(BusinessTurn.EDIT, true), text));
+        assertFalse(NavigationEditParser.editingPlace(context, text));
+        assertEquals(editing, NavigationEditParser.editingPlace(context.withAttr(BusinessTurn.EDIT, true), text));
     }
 
     @org.junit.jupiter.api.Test void afterAnchorSearchesOnlyTheNewPlace() {
         for (String text : List.of("爱情广场后添加途经点东湖。", "在爱情广场之后插入东湖", "爱情广场后加东湖")) {
             var args = JSON.createObjectNode();
             args.putArray("destinations").add("爱情广场").add("东湖");
-            NavigationTurnService.bindBeforeTarget(args, text);
+            NavigationEditParser.bindBeforeTarget(args, text);
             assertEquals(List.of("东湖"), JSON.convertValue(args.path("destinations"), List.class));
-            assertFalse(NavigationTurnService.matchesNewPlace(text, "爱情广场"));
+            assertFalse(NavigationEditParser.matchesNewPlace(text, "爱情广场"));
         }
     }
 
@@ -287,22 +287,22 @@ class NavigationTurnAssemblyTest {
         var args = JSON.createObjectNode().put("location", "test-fix").put("city", "上海");
         args.putArray("destinations").add("东湖").add("爱情广场");
         String text = "东湖前先去爱情广场";
-        NavigationTurnService.bindBeforeTarget(args, text);
+        NavigationEditParser.bindBeforeTarget(args, text);
         assertEquals(List.of("爱情广场"), JSON.convertValue(args.path("destinations"), List.class));
         assertEquals("test-fix", args.path("location").asText());
         assertFalse(args.has("city"));
-        assertFalse(NavigationTurnService.matchesNewPlace(text, "东湖"));
-        assertTrue(NavigationTurnService.matchesNewPlace(text, "爱情广场"));
+        assertFalse(NavigationEditParser.matchesNewPlace(text, "东湖"));
+        assertTrue(NavigationEditParser.matchesNewPlace(text, "爱情广场"));
     }
 
     @org.junit.jupiter.api.Test void compoundEditMustNotLookUpTheDiscardedStopOrAnAnchor() {
-        assertFalse(NavigationTurnService.matchesNewPlace("万达不要了，再找个加油站", "万达"));
-        assertFalse(NavigationTurnService.matchesNewPlace("把万达换成超市", "万达"));
-        assertFalse(NavigationTurnService.matchesNewPlace("在学校后面加万达", "学校"));
-        assertTrue(NavigationTurnService.matchesNewPlace("刚才那个不要了，再帮我找个加油站", "加油站"));
-        assertTrue(NavigationTurnService.matchesNewPlace("万达不去了，再加个车站", "车站"));
-        assertTrue(NavigationTurnService.matchesNewPlace("换一家加油站", "加油站"));
-        assertTrue(NavigationTurnService.matchesNewPlace("在学校后面加万达", "万达"));
+        assertFalse(NavigationEditParser.matchesNewPlace("万达不要了，再找个加油站", "万达"));
+        assertFalse(NavigationEditParser.matchesNewPlace("把万达换成超市", "万达"));
+        assertFalse(NavigationEditParser.matchesNewPlace("在学校后面加万达", "学校"));
+        assertTrue(NavigationEditParser.matchesNewPlace("刚才那个不要了，再帮我找个加油站", "加油站"));
+        assertTrue(NavigationEditParser.matchesNewPlace("万达不去了，再加个车站", "车站"));
+        assertTrue(NavigationEditParser.matchesNewPlace("换一家加油站", "加油站"));
+        assertTrue(NavigationEditParser.matchesNewPlace("在学校后面加万达", "万达"));
     }
 
     static McpSkillRegistry source(AtomicInteger reads) {
@@ -322,5 +322,81 @@ class NavigationTurnAssemblyTest {
                 }), BusinessToolAssembly.capabilities(null,NavigationSearchPolicy.DEFAULT));
         registry.refresh();
         return registry;
+    }
+
+    @org.junit.jupiter.api.Test void proposalsRequireSameEpochAndEvidenceUntilExactExpiry() throws Exception {
+        var clock = mock(java.time.Clock.class);
+        var start = java.time.Instant.parse("2026-12-12T01:02:03Z");
+        when(clock.instant()).thenReturn(start);
+        var verdict = new java.util.concurrent.atomic.AtomicReference<>(NavigationTurnService.Review.VALID);
+        try (var registry = source(new AtomicInteger());
+             var runtime = new com.autovoice.server.agentloop.AgentExecutionRuntime()) {
+            var service = new NavigationTurnService(true, registry, runtime, clock, text -> false,
+                    (connection, digest, version, resolution, ids, evidence) -> verdict.get());
+            var link = new NavigationTurns.Connection("s", "epoch", service);
+            var ctx = new SessionContext("s", "zh-CN", Map.of(NavigationTurns.CONNECTION, link,
+                    NavigationTurns.INPUT, new NavigationTurns.Input("t1", null, null)));
+            var proposal = service.complete(ctx, "导航去上海天气博物馆", "t1", (text, context) -> {
+                var snapshot = registry.currentSnapshot();
+                var bound = snapshot.capability(com.autovoice.server.navigationcap.NavigationCapability.Bound.class)
+                        .orElseThrow();
+                ToolCapability.Invocation.from(context).execute(bound, snapshot.version(), """
+                        {"city":"上海","destinations":["上海天气博物馆"]}
+                        """, ToolCallTrace.NONE);
+                return CompletableFuture.completedFuture(Reply.ofText("已启动导航"));
+            }).get(5, TimeUnit.SECONDS).navigation();
+            var stop = proposal.stops().getFirst();
+            var choice = (Map<?, ?>) ((List<?>) stop.get("candidates")).getFirst();
+            Map<String,Object> request = Map.of("sessionId", "s", "queryRef", proposal.queryRef(),
+                    "operationId", "op", "action", "REVALIDATE", "stopIds", List.of(stop.get("stopId")),
+                    "candidateIds", List.of(choice.get("id")), "evidenceRefs", List.of(choice.get("evidenceRef")),
+                    "navigationContext", Map.of("turnId", "t2", "base",
+                            Map.of("taskId", "task1", "revision", 2, "interactionId", "i1"), "expectationId", "e1"));
+            for (String key : List.of("sessionId", "queryRef", "candidateIds", "evidenceRefs")) {
+                var bad = new java.util.HashMap<>(request);
+                if (key.equals("sessionId")) bad.put(key, "other");
+                else if (key.equals("queryRef")) bad.put(key, java.util.UUID.randomUUID().toString());
+                else bad.put(key, List.of("a".repeat(64)));
+                var caller = new NavigationTurns.Connection((String) bad.get("sessionId"), "epoch", service);
+                var rejected = service.query(caller, bad).join();
+                assertEquals(key.endsWith("s") ? "CHANGED" : "EXPIRED", rejected.get("status"), key);
+                assertFalse(rejected.containsKey("evidenceRefs"));
+            }
+            var reconnected = new NavigationTurns.Connection("s", "new", service);
+            assertEquals("EXPIRED", service.query(reconnected, request).join().get("status"));
+            when(clock.instant()).thenReturn(start.plusSeconds(180).minusMillis(1));
+            for (var state : NavigationTurnService.Review.values()) {
+                verdict.set(state);
+                var result = service.query(link, request).join();
+                assertEquals(state.name(), result.get("status"));
+                assertEquals(state == NavigationTurnService.Review.VALID, result.containsKey("evidenceRefs"));
+            }
+            verdict.set(NavigationTurnService.Review.VALID);
+            when(clock.instant()).thenReturn(start.plusSeconds(180));
+            assertEquals("EXPIRED", service.query(link, request).join().get("status"));
+        }
+    }
+
+    @org.junit.jupiter.api.Test void boundedStoreEvictsOldestAndRefinementCannotExtendOriginalLease() {
+        var clock = mock(java.time.Clock.class);
+        var start = java.time.Instant.parse("2026-12-12T01:02:03Z");
+        when(clock.instant()).thenReturn(start);
+        var store = new NavigationSnapshotStore<String>(clock);
+        var link = new NavigationTurns.Connection("session", "generation", null);
+        var deadline = store.deadline();
+        assertEquals(start.plusSeconds(180), deadline);
+        for (int i = 0; i < 2048; i++) store.publish("q" + i, link, "read", deadline, StageGate.OPEN);
+        assertNotNull(store.find(link, "q0"));
+        assertThrows(StageGate.Revoked.class, () -> store.publish("denied", link, "late", deadline, () -> false));
+        assertNotNull(store.find(link, "q0"));
+        when(clock.instant()).thenReturn(start.plusSeconds(179));
+        store.publish("refined", link, "updated", store.find(link, "q1").expires(), StageGate.OPEN);
+        assertEquals(2048, store.size());
+        assertNull(store.find(link, "q0"));
+        assertEquals("updated", store.find(link, "refined").read());
+        when(clock.instant()).thenReturn(deadline);
+        assertNull(store.find(link, "refined"));
+        store.publish("new", link, "new", store.deadline(), StageGate.OPEN);
+        assertEquals(1, store.size());
     }
 }

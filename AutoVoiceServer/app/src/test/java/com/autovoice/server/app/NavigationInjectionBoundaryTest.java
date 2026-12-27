@@ -35,7 +35,8 @@ class NavigationInjectionBoundaryTest {
     private static MockResponse response(String name) throws Exception {
         var body = JSON.createObjectNode();
         var msg = body.putArray("choices").addObject().putObject("message");
-        if (name == null) msg.put("content", "unexpected model continuation");
+        if (name != null && name.startsWith("text:")) msg.put("content", name.substring(5));
+        else if (name == null) msg.put("content", "unexpected model continuation");
         else {
             String args = switch (name) {
                 case "navigate" -> "{\"poiname\":\"北京南站\",\"lat\":39.86,\"lon\":116.38}";
@@ -126,4 +127,23 @@ class NavigationInjectionBoundaryTest {
 
     @ParameterizedTest @ValueSource(ints={9,10})
     void wrappedResolutionTerminates(int count) throws Exception { candidate(exercise(count,WRAP),1); }
+
+    @ParameterizedTest @ValueSource(ints={8, 9, 10})
+    void aModelCannotClaimNavigationStarted(int count) throws Exception {
+        for (String claim : List.of("导航已经开始，祝您旅途愉快", "导航启动成功", "导航开始了", "已开启导航", "开始导航了")) {
+            var result = exercise(count, "text:" + claim);
+            assertNull(result.reply().navigation());
+            assertNull(result.reply().intent());
+            assertEquals(0, result.queries());
+            assertEquals("没有可确认的候选地点，请重新说出目的地。", result.reply().speakText(), claim);
+        }
+    }
+
+    @ParameterizedTest @ValueSource(ints={8, 9, 10})
+    void aModelCanAskAboutNavigation(int count) throws Exception {
+        var result = exercise(count, "text:是否开始导航？");
+        assertEquals("是否开始导航？", result.reply().speakText());
+        assertEquals(0, result.queries());
+        assertNull(result.reply().navigation());
+    }
 }
