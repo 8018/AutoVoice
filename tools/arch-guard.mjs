@@ -174,6 +174,7 @@ if (mode === "full" && failures.length === 0) {
       "--tests", "com.autovoice.server.skillmcp.GatewayCheckpointTest",
       "--tests", "com.autovoice.server.skillmcp.McpToolSessionCredentialTest",
       "--tests", "com.autovoice.server.skillmcp.SkillPlatformClientTest",
+      ":agent-loop:test", "--tests", "com.autovoice.server.agentloop.RequestToolExecutorTest",
       ":contracts-invite:test", "--tests", "com.autovoice.server.contracts.invite.ProviderPricingTest",
       "--tests", "com.autovoice.server.contracts.cost.CostLedgerTest",
       ":contracts-skill:test", "--tests", "com.autovoice.server.contracts.skill.EvaluationContractTest",

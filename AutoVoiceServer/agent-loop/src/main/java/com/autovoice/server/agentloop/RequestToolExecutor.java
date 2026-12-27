@@ -3,6 +3,7 @@ package com.autovoice.server.agentloop;
 import com.autovoice.server.contracts.StageGate;
 import com.autovoice.server.contracts.ContentSafetyPolicy;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
@@ -82,7 +83,7 @@ public final class RequestToolExecutor {
                 flush(reads, results, budget, gate);
                 // An operation may change data read earlier, even if its response later fails.
                 if (!policy.isReadOnly(call)) cache.clear();
-                results.add(runAndCache(call, budget, gate));
+                results.add(runAndCache(call, cacheKey(call), budget, gate));
             }
         }
         flush(reads, results, budget, gate);
@@ -98,14 +99,26 @@ public final class RequestToolExecutor {
     private void flush(List<AgentToolCall> calls, List<AgentToolResult> target, ExecutionBudget budget, StageGate gate) {
         if (calls.isEmpty()) return;
         if (calls.size() == 1) {
-            target.add(runAndCache(calls.getFirst(), budget, gate));
+            AgentToolCall call = calls.getFirst();
+            target.add(runAndCache(call, cacheKey(call), budget, gate));
             calls.clear();
             return;
         }
+        // Keep each producer for the entire batch, even if failure evicts it from the request cache
+        // before a duplicate would have reached the worker queue.
+        var batch = new HashMap<String, CompletableFuture<AgentToolResult>>();
         List<Future<AgentToolResult>> futures = new ArrayList<>();
         try {
             for (AgentToolCall call : calls) {
-                futures.add(runtime.submitToolRead(() -> runAndCache(call, budget, gate)));
+                String key = cacheKey(call);
+                var producer = key == null ? null : batch.get(key);
+                if (producer != null) {
+                    futures.add(producer.thenApply(result -> cachedFor(call, result)));
+                } else {
+                    var future = runtime.submitToolRead(() -> runAndCache(call, key, budget, gate));
+                    if (key != null) batch.put(key, future);
+                    futures.add(future);
+                }
             }
             for (int i = 0; i < futures.size(); i++) {
                 try {
@@ -127,7 +140,15 @@ public final class RequestToolExecutor {
         }
     }
 
-    private AgentToolResult runAndCache(AgentToolCall call, ExecutionBudget budget, StageGate gate) {
+    private String cacheKey(AgentToolCall call) {
+        return policy.cacheSuccess(call) ? call.cacheKey() : null;
+    }
+
+    private static AgentToolResult cachedFor(AgentToolCall call, AgentToolResult result) {
+        return new AgentToolResult(call, result.content(), true, result.error());
+    }
+
+    private AgentToolResult runAndCache(AgentToolCall call, String key, ExecutionBudget budget, StageGate gate) {
         try {
             if (budget != null) budget.check();
             else if (Thread.currentThread().isInterrupted()) throw new InterruptedException("tool interrupted");
@@ -137,13 +158,12 @@ public final class RequestToolExecutor {
         } catch (java.util.concurrent.TimeoutException error) {
             return failure(call, error);
         }
-        String key = policy.cacheSuccess(call) ? call.cacheKey() : null;
         CompletableFuture<AgentToolResult> mine = new CompletableFuture<>();
         CompletableFuture<AgentToolResult> existing = key == null ? null : cache.putIfAbsent(key, mine);
         if (existing != null) {
             try {
                 AgentToolResult cached = budget == null ? existing.get() : budget.await(existing);
-                return new AgentToolResult(call, cached.content(), true, cached.error());
+                return cachedFor(call, cached);
             } catch (InterruptedException e) {
                 Thread.currentThread().interrupt();
                 return failure(call, e);
