@@ -611,7 +611,7 @@ public final class DeepSeekLlmProvider implements LlmProvider, AutoCloseable {
             // Also cover direct replies from invocation and policy hooks after non-terminal tools.
             Reply reply = loop.run();
             if (!windowGrant.permits(reply.intent())) throw new ModelFailure(Failure.UNSUPPORTED);
-            return SemanticPolicy.bindLlm(reply, utteranceId);
+            return SemanticPolicy.bindLlm(windowGrant.guard(reply), utteranceId);
         } catch (java.util.concurrent.CancellationException | LlmException | IOException e) {
             throw e;
         } catch (InterruptedException e) {

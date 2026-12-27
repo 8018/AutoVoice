@@ -393,6 +393,16 @@ class DeepSeekLlmProviderTest {
         }
     }
 
+    @Test void plainModelTextCannotAnnounceAWindowActionWithoutExecution() throws Exception {
+        for (String claim : List.of("已为你打开车窗", "已为您打开车窗。", "好的，车窗已打开", "车窗已经关闭。")) {
+            server.enqueue(new MockResponse().setBody(fixture("deepseek-llm-reply.json")
+                    .replace("上海明天多云，25到31度。", claim)));
+            Reply reply = provider.chat("打开空调。", ctx("s"), "turn").get(5, TimeUnit.SECONDS);
+            assertNull(reply.intent());
+            assertFalse(reply.speakText().contains("车窗"), claim);
+        }
+    }
+
     @Test void explicitWindowCommandsKeepTheirRequestedDirection() throws Exception {
         for (var example : Map.of("把车窗关上。", "power_off", "请降下车窗", "power_on",
                 "分别打开左右车窗", "power_on", "别开空调，打开车窗", "power_on").entrySet()) {

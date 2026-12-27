@@ -221,7 +221,7 @@ public final class SegmentPipeline {
             // Only a separately published final can authorize an action. The provider's
             // result may supply a fallback transcript for NLU, never its own permission.
             String input = transcript.state() == Future.State.SUCCESS ? transcript.resultNow() : "";
-            if (!WindowCommand.from(input).permits(value.reply().intent())) {
+            if (!WindowCommand.from(input).permitsOutput(value.reply().intent(), value.reply().speakText())) {
                 audioGate.abort(new IllegalArgumentException("unrequested window action"));
                 transcript.complete("");
                 return new OnlineSpeechResult(Reply.ofText(WindowCommand.CLARIFICATION), input);
@@ -490,7 +490,7 @@ public final class SegmentPipeline {
         public void onComplete(String speakText, Intent intent, String asrText) {
             // A speech-to-speech callback bypasses final arbitration and cannot authorize
             // vehicle windows. Business actions arrive in the checked result instead.
-            if (!WindowCommand.NONE.permits(intent)) {
+            if (!WindowCommand.NONE.permitsOutput(intent, speakText)) {
                 submit(sink -> sink.onComplete(WindowCommand.CLARIFICATION, null, ""));
             } else {
                 submit(sink -> sink.onComplete(speakText, intent, asrText));

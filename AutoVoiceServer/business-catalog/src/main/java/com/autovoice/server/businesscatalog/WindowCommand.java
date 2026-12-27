@@ -29,6 +29,12 @@ public enum WindowCommand {
     private static final Pattern CLOSE_REQUEST = instruction("关闭|关上|关好|关掉|关|升起(?:来)?|升上(?:去|来)?|摇上(?:去|来)?|拉上|合上");
     private static final Pattern SPACES = Pattern.compile("[\\s\\p{Z}]+");
 
+    private static final String CHANGE = "(?:打开|开启|关闭|关上|升起|降下|摇下|摇上)";
+    private static final Pattern SUCCESS = Pattern.compile(
+            "^(?:(?:好的?|收到|没问题)[，,。！!]?)?(?:我)?(?:已(?:经)?(?:为|帮)?[你您]?(?:把|将)?"
+                    + "(?:" + CHANGE + "了?" + TARGET + "|" + TARGET + CHANGE + ")|"
+                    + TARGET + "已(?:经)?" + CHANGE + ")(?:了|啦)?[。！!，,]*$");
+
     private static Pattern instruction(String verbs) {
         String verb = "(?:" + verbs + ")(?:一下)?";
         return Pattern.compile(PREFIX + "(?:" + verb + TARGET
@@ -51,7 +57,15 @@ public enum WindowCommand {
     }
 
     public Reply guard(Reply reply) {
-        return permits(reply.intent()) ? reply : Reply.ofText(CLARIFICATION);
+        return permitsOutput(reply.intent(), reply.speakText()) ? reply : Reply.ofText(CLARIFICATION);
+    }
+
+    /** A standalone success message is not a vehicle execution receipt. */
+    public boolean permitsOutput(Intent intent, String speech) {
+        if (!permits(intent)) return false;
+        if (intent != null && "window".equals(intent.domain())) return true;
+        return speech == null || !speech.contains("窗")
+                || !SUCCESS.matcher(SPACES.matcher(speech).replaceAll("")).matches();
     }
 
     public boolean permits(Intent intent) {
