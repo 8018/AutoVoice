@@ -1,0 +1,4 @@
+interface:
+  display_name: "AutoVoice 工作区与交付"
+  short_description: "管理跨平台 Git 工作树，归档评审报告与交付记录并复核清理条件"
+  default_prompt: "使用 $autovoice-workspaces 核对任务工作树和交付文档。"

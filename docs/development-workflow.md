@@ -4,6 +4,8 @@
 
 ## 流程总览
 
+新建或复用任务工作树、换机交接与回收见[跨 Agent 工作区技能](../.agents/skills/autovoice-workspaces/SKILL.md)。Windows 与 macOS 各自创建工作树，通过 Git 同步代码及[评审、架构验收和交付记录](README.md)。
+
 ```
 codex/feature-* ──PR──▶ dev ──(发布 train PR)──▶ main ──自动部署──▶ 生产(8080)
                           │
