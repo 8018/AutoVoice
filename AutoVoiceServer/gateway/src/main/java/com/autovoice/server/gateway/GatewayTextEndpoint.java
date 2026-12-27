@@ -1,5 +1,6 @@
 package com.autovoice.server.gateway;
 
+import com.autovoice.server.businesscatalog.WindowCommand;
 import com.autovoice.server.safety.ContentSafety;
 
 import com.autovoice.server.businesscatalog.speech.OnlineSpeechResult;
@@ -121,6 +122,7 @@ final class GatewayTextEndpoint {
         Reply reply = result.reply();
         // A text provider cannot opt into native supplier moderation by returning an audio payload.
         if ("audio".equals(reply.kind())) return SegmentPipeline.refusal();
+        reply = WindowCommand.from(request.text()).guard(reply);
         return new SegmentPipeline.SegmentResult(reply.text(), reply.speakText(), reply.intent(), "",
                 reply.mime(), reply.data(), false, null, 0L, reply.dialogue(), reply.navigation());
     }

@@ -7,6 +7,7 @@ import com.autovoice.server.safety.ContentSafety;
 import com.autovoice.server.contracts.asr.AsrException;
 import com.autovoice.server.contracts.asr.AsrProvider;
 import com.autovoice.server.businesscatalog.DialogueControlNlu;
+import com.autovoice.server.businesscatalog.WindowCommand;
 import com.autovoice.server.contracts.dialogue.LlmProvider;
 import com.autovoice.server.businesscatalog.NavigationTurns;
 import com.autovoice.server.businesscatalog.speech.OnlineSpeechProvider;
@@ -209,8 +210,11 @@ public final class ClassicOnlineSpeechProvider implements OnlineSpeechProvider, 
                 out.complete(new OnlineSpeechResult(Reply.ofText(ContentSafety.REFUSAL), ""));
             } else if (error != null) out.completeExceptionally(error);
             else if (!gate.tryStart()) out.completeExceptionally(new java.util.concurrent.CancellationException());
-            else out.complete(new OnlineSpeechResult(
-                    reply.navigation() != null ? reply : travelGuide.prepare(reply, text, context, utteranceId, sink), asrText));
+            else {
+                // Use the original utterance even if a dialogue fallback rewrote the model input.
+                var prepared = reply.navigation() != null ? reply : travelGuide.prepare(reply, text, context, utteranceId, sink);
+                out.complete(new OnlineSpeechResult(WindowCommand.from(text).guard(prepared), asrText));
+            }
         });
         return out;
     }

@@ -1,5 +1,6 @@
 package com.autovoice.server.gateway;
 
+import com.autovoice.server.businesscatalog.WindowCommand;
 import com.autovoice.server.safety.ContentSafety;
 
 import com.autovoice.server.arbitration.DecisionSink;
@@ -27,6 +28,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 import java.util.function.Consumer;
 
@@ -207,7 +209,7 @@ public final class SegmentPipeline {
             recordOnlineStartFailure(utteranceId, onlineStart);
             return fallback(ctx, utteranceId, REASON_ASR_FAILED);
         }
-        CompletableFuture<Reply> replyF = onlineF.handle((value, error) -> {
+        CompletableFuture<OnlineSpeechResult> checked = onlineF.handle((value, error) -> {
             if (error != null || value == null || value.reply() == null) {
                 Throwable failure = error != null ? error : new IllegalStateException("online returned no reply");
                 // Close buffered audio before publishing terminal failure to arbitration. A later
@@ -216,12 +218,21 @@ public final class SegmentPipeline {
                 transcript.complete("");
                 throw new java.util.concurrent.CompletionException(failure);
             }
-            transcript.complete(value.asrText() == null ? "" : value.asrText());
-            return value.reply();
+            // Only a separately published final can authorize an action. The provider's
+            // result may supply a fallback transcript for NLU, never its own permission.
+            String input = transcript.state() == Future.State.SUCCESS ? transcript.resultNow() : "";
+            if (!WindowCommand.from(input).permits(value.reply().intent())) {
+                audioGate.abort(new IllegalArgumentException("unrequested window action"));
+                transcript.complete("");
+                return new OnlineSpeechResult(Reply.ofText(WindowCommand.CLARIFICATION), input);
+            }
+            transcript.complete(value.asrText());
+            return value;
         });
         try {
             CompletableFuture<ArbiterDecision> decisionFuture = arbiter.decide(
-                    nluF.thenApply(o -> o.orElse(null)), replyF, ctx, utteranceId, segmentId);
+                    nluF.thenApply(o -> o.orElse(null)), checked.thenApply(OnlineSpeechResult::reply),
+                    ctx, utteranceId, segmentId);
             if (stopWaiting != null) {
                 CompletableFuture.anyOf(decisionFuture, stopWaiting).join();
                 if (stopWaiting.isDone()) {
@@ -253,8 +264,7 @@ public final class SegmentPipeline {
             // the nlu future is still pending. Mirror that decision in the chunk gate
             // so buffered audio cannot leak later, after a full fallback reply/connection close.
             audioGate.release();
-            OnlineSpeechResult onlineResult = onlineF.isCompletedExceptionally()
-                    ? null : onlineF.getNow(null);
+            OnlineSpeechResult onlineResult = checked.state() == Future.State.SUCCESS ? checked.resultNow() : null;
             recordOnlineSuccess(onlineResult, utteranceId, onlineStart, NavigationTurns.protects(ctx));
             // 仲裁过程事件（received/won/lost）由 RaceArbiter 经 eventSink 发出（B3），
             // 此处不再事后补记，避免与竞速时序冲突
@@ -473,12 +483,18 @@ public final class SegmentPipeline {
 
         @Override
         public void onComplete(String speakText, Intent intent) {
-            submit(sink -> sink.onComplete(speakText, intent));
+            onComplete(speakText, intent, "");
         }
 
         @Override
         public void onComplete(String speakText, Intent intent, String asrText) {
-            submit(sink -> sink.onComplete(speakText, intent, asrText));
+            // A speech-to-speech callback bypasses final arbitration and cannot authorize
+            // vehicle windows. Business actions arrive in the checked result instead.
+            if (!WindowCommand.NONE.permits(intent)) {
+                submit(sink -> sink.onComplete(WindowCommand.CLARIFICATION, null, ""));
+            } else {
+                submit(sink -> sink.onComplete(speakText, intent, asrText));
+            }
         }
 
         @Override

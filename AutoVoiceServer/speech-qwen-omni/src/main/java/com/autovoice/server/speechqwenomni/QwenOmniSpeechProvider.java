@@ -1,5 +1,6 @@
 package com.autovoice.server.speechqwenomni;
 
+import com.autovoice.server.businesscatalog.WindowCommand;
 import com.autovoice.server.businesscatalog.SemanticPolicy;
 import com.autovoice.server.businesscatalog.TurnMessages;
 
@@ -195,7 +196,7 @@ public final class QwenOmniSpeechProvider implements OnlineSpeechProvider, AutoC
     }
 
     public static List<FunctionTool> defaultTools() {
-        return VehicleAgentTools.definitions();
+        return WindowCommand.NONE.visible(VehicleAgentTools.definitions());
     }
 
     public static FunctionTool exitChatTool() {
@@ -214,7 +215,7 @@ public final class QwenOmniSpeechProvider implements OnlineSpeechProvider, AutoC
         // Direct audio can win before a later tool delta. Reject before opening the SSE call.
         var refused = policy.beforeAudio(context);
         if (refused.isPresent())
-            return CompletableFuture.completedFuture(new OnlineSpeechResult(refused.get(), ""));
+            return CompletableFuture.completedFuture(new OnlineSpeechResult(WindowCommand.NONE.guard(refused.get()), ""));
         if (closed.get()) {
             return CompletableFuture.failedFuture(new IllegalStateException("qwen omni provider is closed"));
         }
@@ -240,7 +241,8 @@ public final class QwenOmniSpeechProvider implements OnlineSpeechProvider, AutoC
                 try {
                     OperationSink.stages(sink).start();
                     var completed = runConversation(pcm16k, context, activeCall, sink);
-                    out.complete(new OnlineSpeechResult(SemanticPolicy.bindLlm(completed.reply(), utteranceId), completed.asrText()));
+                    out.complete(new OnlineSpeechResult(
+                            SemanticPolicy.bindLlm(WindowCommand.NONE.guard(completed.reply()), utteranceId), completed.asrText()));
                 } catch (Throwable error) {
                     if (!out.isCancelled()) sink.onError(error);
                     if (!out.isCancelled()) out.completeExceptionally(error);
@@ -294,7 +296,9 @@ public final class QwenOmniSpeechProvider implements OnlineSpeechProvider, AutoC
                 ? "You are an in-car voice assistant. Keep responses brief and natural. "
                     + "Vehicle control and navigation must use tools."
                 : configuredPrompt;
-        List<FunctionTool> requestToolSnapshot = ToolSchemaCompactor.compact(request.tools());
+        // This audio-only channel has no independent final ASR. The hybrid business
+        // route handles explicit window commands through its transcribed text path.
+        List<FunctionTool> requestToolSnapshot = WindowCommand.NONE.visible(ToolSchemaCompactor.compact(request.tools()));
         system.put("content", LANGUAGE_POLICY + "\n" + TOOL_OUTPUT_POLICY + "\nRules: " + basePrompt
                 + policy.prompt(ModelToolPolicy.Channel.AUDIO,context,requestToolSnapshot) + TurnMessages.policy(context)
                 + TaskContext.policy(context));
@@ -323,7 +327,7 @@ public final class QwenOmniSpeechProvider implements OnlineSpeechProvider, AutoC
             ToolCall qwenCall = new ToolCall(call.id(), call.name(), policy.bind(call,context,null));
             if (isTerminal(call.name())) {
                 if (policy.ownsTerminal(call.name())) {
-                    var action = policy.terminal(call.name(),qwenCall.arguments,"qwen-omni");
+                    var action = WindowCommand.NONE.guard(policy.terminal(call.name(),qwenCall.arguments,"qwen-omni"));
                     directReply.set(action);
                     terminalIntent.set(action.intent());
                 } else {
@@ -374,6 +378,8 @@ public final class QwenOmniSpeechProvider implements OnlineSpeechProvider, AutoC
                         if (calls.stream().anyMatch(call -> isTerminal(call.name()))) {
                             if (calls.size() != 1 || terminalIntent.get() != null)
                                 throw new IllegalArgumentException("ambiguous terminal actions");
+                            if (VehicleAgentTools.CAR_CONTROL.equals(calls.getFirst().name()))
+                                return Optional.of(new OnlineSpeechResult(Reply.ofText(WindowCommand.CLARIFICATION), ""));
                             if (requestToolSnapshot.stream().noneMatch(t -> t.name().equals(calls.get(0).name())))
                                 throw new IllegalArgumentException("unsupported terminal tool");
                         }
@@ -691,12 +697,6 @@ public final class QwenOmniSpeechProvider implements OnlineSpeechProvider, AutoC
         if (EXIT_CHAT_TOOL.equals(call.name)) {
             return Intent.of("1.0", "conversation", "exit_chat", Map.of(), 1.0,
                     "qwen-omni.exit-chat", call.arguments);
-        }
-        if ("car_control".equals(call.name)) {
-            String domain = args.domain();
-            String action = args.action();
-            if (!VehicleAgentTools.validWindowCommand(args)) throw new IOException("invalid car_control arguments");
-            return Intent.of("1.0", domain, action, Map.of(), 1.0, "qwen-omni.car_control", call.arguments);
         }
         throw new IOException("unsupported terminal tool");
     }

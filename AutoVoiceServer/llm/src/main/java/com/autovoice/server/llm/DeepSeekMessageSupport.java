@@ -60,13 +60,16 @@ final class DeepSeekMessageSupport {
         return Reply.fromCandidate(SemanticCandidate.llm(turnId, new SemanticCandidate.Text(kind, text)), turnId, text);
     }
 
-    static Reply terminalReply(JsonNode toolCalls, String turnId, ModelToolPolicy policy) throws IOException {
+    static Reply terminalReply(JsonNode toolCalls, String turnId, ModelToolPolicy policy,
+                               List<FunctionTool> enabledTools) throws IOException {
         for (JsonNode tc : toolCalls) {
             String name = tc.path("function").path("name").asText("");
             String arguments = tc.path("function").path("arguments").asText("");
+            boolean declared = enabledTools.stream().anyMatch(t -> name.equals(t.name()));
             if (DeepSeekLlmProvider.TOOL_NAME.equals(name)) {
-                return carControlReply(arguments, turnId);
+                return carControlReply(arguments, turnId, declared);
             }
+            if (!declared) throw new DeepSeekLlmProvider.ModelFailure(DeepSeekLlmProvider.Failure.UNSUPPORTED);
             if (policy.ownsTerminal(name)) {
                 return policy.terminal(name, arguments, "llm");
             }
@@ -91,7 +94,7 @@ final class DeepSeekMessageSupport {
         throw new DeepSeekLlmProvider.ModelFailure(DeepSeekLlmProvider.Failure.UNSUPPORTED);
     }
 
-    static Reply carControlReply(String arguments, String turnId) throws IOException {
+    private static Reply carControlReply(String arguments, String turnId, boolean declared) throws IOException {
         var args = VehicleAgentTools.arguments(arguments);
         String domain = args.domain();
         String action = args.action();
@@ -99,7 +102,7 @@ final class DeepSeekMessageSupport {
             throw new DeepSeekLlmProvider.ModelFailure(DeepSeekLlmProvider.Failure.INVALID_TOOL);
         }
         if ("climate".equals(domain)) return semanticText(turnId, "clarify", "请再说一次需要的空调设置");
-        if (!VehicleAgentTools.validWindowCommand(args)) {
+        if (!declared || !VehicleAgentTools.validWindowCommand(args)) {
             throw new DeepSeekLlmProvider.ModelFailure(DeepSeekLlmProvider.Failure.UNSUPPORTED);
         }
         Intent intent = Intent.of("1.0", domain, action, Map.of(), 1.0,
