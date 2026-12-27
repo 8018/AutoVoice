@@ -10,6 +10,17 @@ import static com.autovoice.server.navigation.NavigationQuery.*;
 import static org.junit.jupiter.api.Assertions.*;
 
 class NavigationQueriesTest {
+    @Test void onlyOneUnambiguousRefinementCanReplaceAMissingStop() {
+        assertEquals("东湖", refinementName(" 导航到东湖。 "));
+        assertEquals("爱情广场", refinementName("请帮我导航至：爱情广场！"));
+        assertEquals("导航大厦", refinementName("导航大厦"));
+        assertEquals("东湖 路", refinementName("带我去东湖 路"));
+        assertEquals("home", NavigationQueries.savedRef(refinementName("导航到我家。")));
+        for (String text : List.of("导航到。", "导航", "不要导航到东湖", "别去东湖", "去东湖？",
+                "导航到东湖，再去机场", "导航到东湖，先去学校", "导航到东湖有多远", "导航到导航到东湖"))
+            assertThrows(IllegalArgumentException.class, () -> refinementName(text), text);
+    }
+
     @Test void destinationBeforeWaypointsIsStillTheLastStop() {
         var text = "导航回家，先去超市，再去学校，然后去加油站";
         var route = List.of("超市", "学校", "加油站", "家");

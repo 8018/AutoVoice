@@ -17,6 +17,7 @@ import com.autovoice.server.contracts.skill.*;
 import com.autovoice.server.gateway.GatewayCodec;
 import com.autovoice.protocol.navigation.NavigationWire;
 import com.autovoice.server.navigation.NavigationQueries;
+import com.autovoice.server.navigation.NavigationQuery;
 import com.autovoice.server.navigation.NavigationQueries.Resolution;
 import com.autovoice.server.navigationmodel.NavigationRequestContext;
 import com.autovoice.server.navigationcap.NavigationCapability;
@@ -399,8 +400,10 @@ public final class NavigationTurnService implements NavigationTurns {
 
     private Map<String,Object> refine(AdoptableTurn turn, Snapshot snapshot, Map<String,Object> request,
                                       NavigationCapability.Bound bound, NavigationQueries.Stop stop) throws IOException {
-        String replacement = (String)request.get("refinement");
-        if (restricted(replacement)) return response(request,Review.UNAVAILABLE);
+        String raw = (String)request.get("refinement");
+        if (restricted(raw)) return response(request,Review.UNAVAILABLE);
+        String replacement = NavigationQuery.refinementName(raw);
+        if (!raw.equals(replacement) && restricted(replacement)) return response(request,Review.UNAVAILABLE);
         var previous = snapshot.read();
         var original = previous.resolution();
         int index = original.stops().indexOf(stop);
