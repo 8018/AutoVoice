@@ -30,20 +30,12 @@ final class PlatformManifests {
 
     // ---------- manifest artifacts ----------
 
-    RuntimeManifest parseManifest(String json) {
-        if (json == null || json.isBlank()) return null;
-        try {
-            RuntimeManifest manifest = JSON.readValue(json, RuntimeManifest.class);
-            return manifest != null && manifest.intact() ? manifest : null;
-        } catch (IOException e) { return null; }
-    }
-
     RuntimeManifest activeManifest() {
-        return parseManifest(store.setting("platform_active_manifest", ""));
+        return ManifestCodec.parse(store.setting("platform_active_manifest", ""));
     }
 
     RuntimeManifest desiredManifest() {
-        var desired = parseManifest(store.setting("platform_desired_manifest", ""));
+        var desired = ManifestCodec.parse(store.setting("platform_desired_manifest", ""));
         return desired != null ? desired : activeManifest();
     }
 
@@ -54,14 +46,14 @@ final class PlatformManifests {
 
     RuntimeManifest manifestForHash(String hash) {
         if (hash == null || hash.isBlank()) return null;
-        var manifest = parseManifest(store.setting("platform_manifest_by_hash_" + hash, ""));
+        var manifest = ManifestCodec.parse(store.setting("platform_manifest_by_hash_" + hash, ""));
         if (manifest != null) return manifest;
         var active = activeManifest();
         if (active != null && active.contentHash().equals(hash)) return active;
         var desired = desiredManifest();
         if (desired != null && desired.contentHash().equals(hash)) return desired;
         for (var release : store.releases()) {
-            var parsed = parseManifest(release.manifestJson());
+            var parsed = ManifestCodec.parse(release.manifestJson());
             if (parsed != null && parsed.contentHash().equals(hash)) return parsed;
         }
         return null;
@@ -195,15 +187,15 @@ final class PlatformManifests {
                 effective.model(), candidate.baseReleaseSeq(), effective.releaseId());
     }
 
-    synchronized void alignInitialBaselineBuild() {
+    void alignInitialBaselineBuild() {
         var active = activeManifest();
         if (active == null || active.releaseSeq() > 0 || runtime == null) return;
         if (store.latestReleaseSeq() != 0) return;
         try {
             var installed = runtime.installation();
             if (installed == null || installed.buildSha() == null || installed.buildSha().isBlank()) return;
-            store.legacy().transaction(() -> {
-                if (!active.equals(activeManifest()) || !new ReleaseEvidence(store, this).initial(active)) return null;
+            store.legacy().serializedTransaction(() -> {
+                if (store.latestReleaseSeq() != 0 || !active.equals(activeManifest()) || !new ReleaseEvidence(store, this).initial(active)) return null;
                 boolean projected = !store.setting("platform_desired_manifest", "").isEmpty();
                 alignVerifiedBuild(active, installed);
                 if (projected && !active.equals(activeManifest()))

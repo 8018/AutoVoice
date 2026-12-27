@@ -13,7 +13,6 @@ dependencies {
     api(project(":contracts-asr"))
     api(project(":contracts-dialogue"))
     api(project(":contracts-tools"))
-    implementation(project(":speech-classic"))
     api(project(":agent-loop"))
     testImplementation(project(":navigation-model"))
     implementation(libs.okhttp)

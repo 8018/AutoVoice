@@ -3,6 +3,7 @@ package com.autovoice.server.gateway;
 import com.autovoice.server.contracts.asr.AsrException;
 import com.autovoice.server.contracts.asr.AsrProvider;
 import com.autovoice.server.contracts.Intent;
+import com.autovoice.server.contracts.SlotValue;
 import com.autovoice.server.businesscatalog.NavigationRoutePreview;
 import com.autovoice.server.businesscatalog.NavigationTurns;
 import com.autovoice.server.contracts.dialogue.LlmProvider;
@@ -86,7 +87,8 @@ class VoiceGatewayHandlerTest {
                 return new OnlineSpeechStream() {
                     @Override public void append(byte[] pcm) {}
                     @Override public CompletableFuture<OnlineSpeechResult> finish() {
-                        Intent intent = Intent.of("1.0", "travel", "plan_guide", Map.of(), 1,
+                        Intent intent = Intent.of("1.0", "travel", "plan_guide", Map.of(
+                            "city", SlotValue.stringValue("杭州"), "days", SlotValue.number(2)), 1,
                                 "llm.plan_travel", null);
                         return CompletableFuture.completedFuture(new OnlineSpeechResult(
                                 Reply.ofAction(intent, "正在生成北京攻略"), "北京一日游攻略"));
@@ -194,7 +196,8 @@ class VoiceGatewayHandlerTest {
                     byte[] pcm, SessionContext ctx, String uid, OnlineAudioSink sink) {
                 com.autovoice.server.businesscatalog.speech.OperationSink.bind(sink, cancelled::incrementAndGet);
                 documentSink.set(sink);
-                Intent marker = Intent.of("1.0", "travel", "plan_guide", Map.of(), 1,
+                Intent marker = Intent.of("1.0", "travel", "plan_guide", Map.of(
+                            "city", SlotValue.stringValue("杭州"), "days", SlotValue.number(2)), 1,
                         "llm.plan_travel", null);
                 return CompletableFuture.completedFuture(new OnlineSpeechResult(
                         Reply.ofAction(marker, "正在生成北京攻略"), "北京一日游攻略"));

@@ -11,6 +11,8 @@ data class NavigationMapState(
     // Last requested route only. External maps do not report actual guidance or progress.
     val externalKey: String? = null,
     val externalTrip: NavigationTrip? = null,
+    /** Only formatted estimates leave the coordinator. A path ID may recur in another plan. */
+    val routeSummaries: Map<Pair<String, String>, String> = emptyMap(),
 )
 
 interface NavigationDispatcher : MapTimer {
@@ -51,7 +53,7 @@ internal fun dispatchNavigationVoiceCommand(
     enqueue: (MapOperation, () -> Boolean, () -> String) -> String,
     isActiveSearch: (MapSearch) -> Boolean,
     requestStop: (NavigationRouteSnapshot) -> String,
-    cancelSearch: () -> String,
+    cancelSearch: (MapSearch) -> String,
     search: (MapAlongCategory) -> String,
     mute: (Boolean) -> String,
     volume: (Int) -> String,
@@ -84,7 +86,7 @@ internal fun dispatchNavigationVoiceCommand(
         is NavigationVoiceCommand.Cancel -> {
             val activeSearch = command.search
                 ?: return recordUnavailable(MapOperation.CANCEL_SEARCH, MapOutcome.REJECTED, "当前没有沿途搜索")
-            enqueue(MapOperation.CANCEL_SEARCH, { isActiveSearch(activeSearch) }, cancelSearch)
+            enqueue(MapOperation.CANCEL_SEARCH, { isActiveSearch(activeSearch) }) { cancelSearch(activeSearch) }
         }
         is NavigationVoiceCommand.Search ->
             control(state, MapOperation.SEARCH, "当前无法搜索高德路线沿途地点") { search(command.category) }

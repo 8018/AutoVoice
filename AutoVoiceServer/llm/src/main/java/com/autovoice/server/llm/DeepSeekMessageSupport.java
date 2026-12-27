@@ -11,6 +11,7 @@ import com.autovoice.server.contracts.Intent;
 import com.autovoice.server.contracts.dialogue.Reply;
 import com.autovoice.server.contracts.SemanticCandidate;
 import com.autovoice.server.contracts.SessionContext;
+import com.autovoice.server.businesscatalog.TravelPlan;
 import com.autovoice.server.contracts.SlotValue;
 import com.autovoice.server.businesscatalog.context.TaskContext;
 import com.autovoice.server.safety.ContentSafety;
@@ -79,16 +80,12 @@ final class DeepSeekMessageSupport {
                 return Reply.ofAction(intent, "好的，已退出当前对话");
             }
             if (DeepSeekLlmProvider.PLAN_TRAVEL_TOOL_NAME.equals(name)) {
-                JsonNode args = MAPPER.readTree(arguments);
-                String city = args.path("city").asText("").strip();
-                int days = args.path("days").asInt(1);
-                if (city.isBlank() || city.length() > 30 || days < 1 || days > 3) {
-                    throw new DeepSeekLlmProvider.ModelFailure(DeepSeekLlmProvider.Failure.INVALID_TOOL);
-                }
+                var plan = TravelPlan.fromTool(arguments).orElseThrow(() ->
+                        new DeepSeekLlmProvider.ModelFailure(DeepSeekLlmProvider.Failure.INVALID_TOOL));
                 Intent intent = Intent.of("1.0", "travel", "plan_guide",
-                        Map.of("city", SlotValue.stringValue(city), "days", SlotValue.number(days)),
+                        Map.of("city", SlotValue.stringValue(plan.city()), "days", SlotValue.number(plan.days())),
                         1.0, "llm.plan_travel", arguments);
-                return Reply.ofAction(intent, "正在生成" + city + days + "日游攻略");
+                return Reply.ofAction(intent, SpeakTexts.speak(intent));
             }
         }
         throw new DeepSeekLlmProvider.ModelFailure(DeepSeekLlmProvider.Failure.UNSUPPORTED);
@@ -121,7 +118,7 @@ final class DeepSeekMessageSupport {
         }
         if (enabledTools.stream().anyMatch(t -> DeepSeekLlmProvider.PLAN_TRAVEL_TOOL_NAME.equals(t.name()))) {
             prompt += "\n用户询问城市有什么好玩的、景点推荐、一日游或多日游攻略时，必须调用 plan_travel 识别城市和天数。"
-                    + "泛问有什么好玩的按一天处理。不要把行程攻略请求识别成导航；不要在这一步写攻略。";
+                    + "泛问有什么好玩的按一天处理，显式填写 days=1。不要把行程攻略请求识别成导航；不要在这一步写攻略。";
         }
         prompt += policy.prompt(ModelToolPolicy.Channel.TEXT, ctx, enabledTools) + TurnMessages.policy(ctx)
                 + TaskContext.policy(ctx);

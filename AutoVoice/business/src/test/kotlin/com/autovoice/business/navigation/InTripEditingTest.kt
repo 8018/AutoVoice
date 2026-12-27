@@ -16,13 +16,25 @@ class InTripEditingTest {
     private var time = 0L
     private val edit = InTripEditing({ active }, { current }, { panel = it },
         { _, _, done -> previews.add(done) },
-        { _, trip, refs, _, ticket -> ticket.finish(true) { evidence = refs; sent.add(trip); "已提交" } }, now = { time })
+        { ticket -> ticket.finish(true) { evidence = ticket.evidence; sent.add(ticket.trip); "已提交" } }, now = { time })
+
+    @Test fun presentationAloneCannotMintATicketAndAConfirmedTicketCannotBeReissued() {
+        say("删除第二个")
+        previews.single()("路线")
+        val shown = requireNotNull(panel)
+        assertTrue(edit.presented(shown))
+        assertThrows(IllegalStateException::class.java) { InTripEditing.Ticket.issue(edit) }
+        assertTrue(sent.isEmpty())
+        edit.click(shown, requireNotNull(shown.confirm))
+        assertThrows(IllegalStateException::class.java) { InTripEditing.Ticket.issue(edit) }
+        assertEquals(listOf("学校", "加油站"), sent.single().waypoints.map { it.name })
+    }
 
     @Test fun delayedConfirmationRechecksRemainingStopsEvenOnTheSamePath() {
         lateinit var ticket: InTripEditing.Ticket
         val editor = InTripEditing({ active }, { current }, { panel = it },
             { _, _, done -> done("路线") },
-            { _, _, _, _, pending -> ticket = pending }, now = { time })
+            { pending -> ticket = pending }, now = { time })
         editor.accept(editor.capture(), "删除第二个", null)
         val shown = panel!!
         editor.presented(shown)
@@ -39,7 +51,7 @@ class InTripEditingTest {
         var verified = true
         lateinit var ticket: InTripEditing.Ticket
         val editor = InTripEditing({ "trip:1:path" }, { route.trip.takeIf { verified } }, { panel = it },
-            { _, _, done -> done("路线") }, { _, _, _, _, pending -> ticket = pending }, activeRoute = { route })
+            { _, _, done -> done("路线") }, { pending -> ticket = pending }, activeRoute = { route })
         editor.accept(editor.capture(), "删除超市", null)
         val shown = requireNotNull(panel)
         editor.presented(shown)
@@ -67,7 +79,7 @@ class InTripEditingTest {
 
     private fun externalEditor() = InTripEditing({ active }, { current }, { panel = it },
         { _, _, done -> done("外部高德路线") },
-        { _, trip, refs, _, ticket -> ticket.finish(true) { evidence = refs; sent.add(trip); "已提交" } },
+        { ticket -> ticket.finish(true) { evidence = ticket.evidence; sent.add(ticket.trip); "已提交" } },
         now = { time }, searchAlong = { _, _, _ -> error("外部地图不能调用应用内的沿途查找") },
         external = { true })
 
@@ -299,7 +311,7 @@ class InTripEditingTest {
     fun genericFuelAddUsesActivePathInsteadOfAnUnscopedCloudResult(text: String) {
         val calls = mutableListOf<MapAlongCategory>()
         val editor = InTripEditing({ "trip:1:path" }, { base }, { panel = it },
-            { _, _, _ -> error("未收到沿途结果") }, { _, _, _, _, _ -> error("未确认") },
+            { _, _, _ -> error("未收到沿途结果") }, { _ -> error("未确认") },
             searchAlong = { category, valid, done ->
                 assertTrue(valid())
                 calls.add(category)
@@ -317,7 +329,7 @@ class InTripEditingTest {
         val calls = mutableListOf<MapAlongCategory>()
         val editor = InTripEditing({ "trip:1:path" }, { base }, { panel = it },
             { _, _, done -> previews.add(done) },
-            { _, trip, _, _, ticket -> ticket.finish(true) { sent.add(trip); "已提交" } },
+            { ticket -> ticket.finish(true) { sent.add(ticket.trip); "已提交" } },
             along = { search }, activeRoute = { route }, searchAlong = { category, valid, done ->
                 assertTrue(valid())
                 calls.add(category)
@@ -356,7 +368,7 @@ class InTripEditingTest {
         lateinit var valid: () -> Boolean
         lateinit var complete: (MapSearch?) -> Unit
         val editor = InTripEditing({ "trip:1:path" }, { base }, { panel = it },
-            { _, _, done -> previews.add(done) }, { _, _, _, _, _ -> error("no authorization") },
+            { _, _, done -> previews.add(done) }, { _ -> error("no authorization") },
             along = { search }, searchAlong = { _, check, done -> valid = check; complete = done })
         editor.accept(editor.capture(), "换个加油站", null)
         assertTrue(valid())
@@ -383,7 +395,7 @@ class InTripEditingTest {
             MapAlongStop(NavigationTarget(name, 34.0 + index, 111.0))
         }
         val editor = InTripEditing({ "trip:1:path" }, { base }, { panel = it },
-            { _, _, done -> previews.add(done) }, { _, _, _, _, _ -> error("no authorization") },
+            { _, _, done -> previews.add(done) }, { _ -> error("no authorization") },
             along = { search }, searchAlong = { _, _, done ->
                 search = MapSearch("first", id, values)
                 done(search)
@@ -407,7 +419,7 @@ class InTripEditingTest {
         var search: MapSearch? = null
         val editor = InTripEditing({ "trip:1:path" }, { base }, { panel = it },
             { _, _, done -> previews.add(done) },
-            { _, _, _, _, _ -> error("no authorization") },
+            { _ -> error("no authorization") },
             along = { search }, searchAlong = { _, _, done -> search = MapSearch("s", id); done(search) })
         editor.accept(editor.capture(), "超市不去了，再加个加油站", null)
         search = null
@@ -428,7 +440,7 @@ class InTripEditingTest {
         var identity: String? = "trip:1:path"
         val editor = InTripEditing({ identity }, { base.takeIf { verified } },
             { panel = it }, { _, _, done -> previews.add(done) },
-            { _, _, _, _, _ -> error("不可复用旧确认") }, activeRoute = { route })
+            { _ -> error("不可复用旧确认") }, activeRoute = { route })
         editor.accept(editor.capture(), "删除超市", null)
         previews.single()("旧预览")
         val old = requireNotNull(panel)
@@ -456,7 +468,7 @@ class InTripEditingTest {
         var verified = true
         val editor = InTripEditing({ "trip:${route.identity.revision}:path" }, { route.trip.takeIf { verified } },
             { panel = it }, { _, _, done -> previews.add(done) },
-            { _, trip, _, _, ticket -> ticket.finish(true) { sent.add(trip); "已提交" } }, activeRoute = { route })
+            { ticket -> ticket.finish(true) { sent.add(ticket.trip); "已提交" } }, activeRoute = { route })
         editor.accept(editor.capture(), "删除超市", null)
         previews.single()("旧路线")
         editor.presented(panel!!)
@@ -746,7 +758,7 @@ class InTripEditingTest {
         val search = MapSearch("op", id, listOf(MapAlongStop(NavigationTarget("水站", 31.0, 112.0))))
         val snapshot = NavigationRouteSnapshot(active = MapActiveTrip(id, base), search = search)
         val fromMap = InTripEditing({ active }, { base }, { panel = it }, { _, _, done -> done("预览") },
-            { _, trip, _, _, ticket -> ticket.finish(true) { sent.add(trip); "已提交" } }, along = { search })
+            { ticket -> ticket.finish(true) { sent.add(ticket.trip); "已提交" } }, along = { search })
         fromMap.fromMap(snapshot.copy(search = search.copy(operationId = "old")), 0)
         assertNull(panel)
         fromMap.fromMap(snapshot, 0)
@@ -931,7 +943,7 @@ class InTripEditingTest {
         val snapshot = NavigationRouteSnapshot(active = MapActiveTrip(id, base), search = search)
         val editor = InTripEditing({ "trip:1:path" }, { base }, { panel = it },
             { _, _, done -> previews.add(done) },
-            { _, trip, _, _, ticket -> ticket.finish(true) { sent.add(trip); "已提交" } }, along = { latest })
+            { ticket -> ticket.finish(true) { sent.add(ticket.trip); "已提交" } }, along = { latest })
         fun add(text: String) = editor.accept(editor.capture(), text, null)
         assertTrue(add("第一个加进去")!!.contains("先搜索"))
         latest = search.copy(identity = id.copy(revision = 2))
@@ -958,7 +970,7 @@ class InTripEditingTest {
         var latest: MapSearch? = null
         val calls = mutableListOf<MapAlongCategory>()
         val editor = InTripEditing({ "trip:1:path" }, { base }, { panel = it },
-            { _, _, done -> previews.add(done) }, { _, _, _, _, _ -> error("未确认") },
+            { _, _, done -> previews.add(done) }, { _ -> error("未确认") },
             now = { time }, along = { latest }, searchAlong = { category, _, done ->
                 calls.add(category)
                 latest = MapSearch("op${calls.size}", id)

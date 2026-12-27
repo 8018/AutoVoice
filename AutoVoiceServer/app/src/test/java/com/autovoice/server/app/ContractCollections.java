@@ -14,6 +14,7 @@ import static org.objectweb.asm.Opcodes.*;
 /** Trace the actual value written to each record component, not unrelated copies or local builders. */
 final class ContractCollections extends BasicInterpreter {
     private static final String JSON = "com/autovoice/server/contracts/WireSnapshot";
+    private static final String EVENT = "com/autovoice/server/contracts/telemetry/TelemetryEvent";
     private static final Set<String> CONTAINERS = Set.of("java/util/List", "java/util/Set", "java/util/Map");
     private static final Set<String> MUTATIONS = Set.of("add", "addAll", "clear", "remove", "removeIf", "removeAll",
             "set", "sort", "replace", "replaceAll", "retainAll", "put", "putAll", "putIfAbsent", "merge",
@@ -23,6 +24,7 @@ final class ContractCollections extends BasicInterpreter {
     private static final BasicValue SCALAR = marker("Scalar");
     private static final BasicValue SNAPSHOT = marker("Snapshot");
     private static final BasicValue WIRE = marker("Wire");
+    private static final BasicValue PAYLOAD = marker("TelemetryPayload");
     private static final BasicValue RETAINED = marker("Retained");
     private static BasicValue marker(String name) { return new BasicValue(Type.getObjectType("guard/" + name)); }
 
@@ -83,7 +85,9 @@ final class ContractCollections extends BasicInterpreter {
                 var nested = java.util.regex.Pattern.compile("L(com/autovoice/server/contracts/[^;]+);").matcher(signature);
                 while (nested.find()) flat &= values.contains(nested.group(1).replace('/', '.'));
             }
-            if (value != WIRE && !(flat && value == SNAPSHOT)) throw new AnalyzerException(insn,
+            boolean telemetryPayload = EVENT.equals(field.owner) && field.name.equals("payload");
+            boolean safe = telemetryPayload ? value == PAYLOAD : value == WIRE || (flat && value == SNAPSHOT);
+            if (!safe) throw new AnalyzerException(insn,
                     owner.name + "." + field.name + " Remediation: snapshot each component including nested values.");
         }
         return super.binaryOperation(insn, target, value);
@@ -110,6 +114,10 @@ final class ContractCollections extends BasicInterpreter {
         if (insn instanceof MethodInsnNode call) {
             var result = Type.getReturnType(call.desc);
             if (call.getOpcode() == INVOKESTATIC) {
+                if (EVENT.equals(owner.name) && EVENT.equals(call.owner) && call.name.equals("snapshotPayload")
+                        && call.desc.equals("(Ljava/util/Map;)Ljava/util/Map;")
+                        && owner.methods.stream().anyMatch(m -> m.name.equals(call.name) && m.desc.equals(call.desc)
+                            && (m.access & (ACC_PRIVATE | ACC_STATIC)) == (ACC_PRIVATE | ACC_STATIC))) return PAYLOAD;
                 if (JSON.equals(call.owner) && call.name.equals("scalar")) return SCALAR;
                 if (JSON.equals(call.owner) && Set.of("snapshot", "attributes", "snapshotStops").contains(call.name))
                     return WIRE;

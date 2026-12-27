@@ -143,7 +143,9 @@ if (!python) {
 checkNoCrossDirSourceMounts();
 checkNoCommittedWebBundles();
 checkSizeRatchet(ROOT, fail);
-runCmd("node", ["--test", "tools/source-size.test.mjs", "tools/architecture-ratchet.test.mjs"], { silent: true });
+runCmd("node", ["--test", "tools/source-size.test.mjs", "tools/architecture-ratchet.test.mjs",
+  "tools/ci-architecture-gate.test.mjs", "tools/guard-governance.test.mjs",
+  "tools/run-navigation-replay.test.mjs", "shared/verify-jacoco-coverage.test.mjs"], { silent: true });
 if (checkRatchet) {
   checkOneWayRatchet(ROOT, process.env.ARCH_GUARD_BASE_REF ?? "origin/dev", fail);
 }
@@ -155,12 +157,14 @@ if (mode === "full" && failures.length === 0) {
 
   try {
     runCmd(gradlew, ["verifyServerModuleBoundaries", ":app:test", "--tests", "com.autovoice.server.app.ServerArchitectureGuardTest",
+      "--tests", "com.autovoice.server.app.AutoVoiceServerApplicationTest",
+      "--tests", "com.autovoice.server.app.BusinessDialogueProviderTest",
       "--tests", "com.autovoice.server.app.ServerPublicApiTest",
       "--tests", "com.autovoice.server.app.ManagerReadBoundaryTest",
       "--tests", "com.autovoice.server.app.gateway.InviteJointWssTest.travelReplay*",
       "--tests", "com.autovoice.server.app.ReadDispatchTest",
       "--tests", "com.autovoice.server.app.SkillRuntimeControllerTest",
-      "--tests", "com.autovoice.server.app.TravelGuideServiceTest.duplicateTravelCountersNeverReleaseTheReservation",
+      "--tests", "com.autovoice.server.app.TravelGuideServiceTest",
       "--tests", "com.autovoice.server.app.SkillRuntimePlatformControllerTest",
       "--tests", "com.autovoice.server.app.NavigationInjectionBoundaryTest",
       "--tests", "com.autovoice.server.app.NavigationModelRequestTest",
@@ -170,11 +174,13 @@ if (mode === "full" && failures.length === 0) {
       "--tests", "com.autovoice.server.skillmcp.GatewayCheckpointTest",
       "--tests", "com.autovoice.server.skillmcp.McpToolSessionCredentialTest",
       "--tests", "com.autovoice.server.skillmcp.SkillPlatformClientTest",
+      ":agent-loop:test", "--tests", "com.autovoice.server.agentloop.RequestToolExecutorTest",
       ":contracts-invite:test", "--tests", "com.autovoice.server.contracts.invite.ProviderPricingTest",
       "--tests", "com.autovoice.server.contracts.cost.CostLedgerTest",
       ":contracts-skill:test", "--tests", "com.autovoice.server.contracts.skill.EvaluationContractTest",
       ":gateway:test", "--tests", "com.autovoice.server.gateway.ChatBudgetTest",
       "--tests", "com.autovoice.server.gateway.NewsStreamEndpointTest",
+      "--tests", "com.autovoice.server.gateway.GatewayProtocolConformanceTest",
       ":skill-manager:test", "--tests", "com.autovoice.server.skillmanager.PlatformArchitectureTest",
       "--tests", "com.autovoice.server.skillmanager.ReleaseTransitionsTest",
       "--tests", "com.autovoice.server.skillmanager.ReleaseEvidenceIntegrityTest",
@@ -190,7 +196,11 @@ if (mode === "full" && failures.length === 0) {
       "--tests", "com.autovoice.server.skillmanager.SkillPlatformReleaseTest",
       "--tests", "com.autovoice.server.skillmanager.StudioReleaseEvaluationTest",
       ":llm:test", "--tests", "com.autovoice.server.llm.BillingReceiptTest",
+      "--tests", "com.autovoice.server.llm.DeepSeekLlmProviderTest.*Travel*",
+      ":business-catalog:test", "--tests", "com.autovoice.server.businesscatalog.TravelPlanTest",
+      ":speech-qwen-omni:test", "--tests", "com.autovoice.server.speechqwenomni.HybridBusinessChatSpeechProviderTest",
       ":telemetry:test", "--tests", "com.autovoice.server.telemetry.TelemetryV2QueryServiceTest",
+      ":contracts:test", "--tests", "com.autovoice.server.contracts.telemetry.TelemetryEventFieldsTest",
       ":contracts-asr:test", "--tests", "com.autovoice.server.contracts.asr.StreamingAsrLifecycleTest",
       ":contracts-tools:test", "--tests", "com.autovoice.server.contracts.tools.FunctionToolTest",
       ":contracts-dialogue:test", "--tests", "com.autovoice.server.contracts.dialogue.TtsProviderMeterTest",
@@ -199,6 +209,7 @@ if (mode === "full" && failures.length === 0) {
       env: javaEnv,
       shell: IS_WIN,
     });
+    runCmd("node", ["tools/test-server-boundaries.mjs"], { env: javaEnv });
   } catch (err) {
     fail("ARCH-GUARD-S99", `Server architecture guard failed: ${err.message}`, "Inspect the Gradle/ArchUnit error above and fix the violating dependency or class.");
   }
@@ -207,6 +218,7 @@ if (mode === "full" && failures.length === 0) {
     runCmd(gradlew, ["verifyArchitecture", ":app:testIflytekDebugUnitTest", "--tests", "com.autovoice.app.ClientArchitectureGuardTest",
       "--tests", "com.autovoice.app.navigation.NavigationEvidenceAdapterTest",
       "--tests", "com.autovoice.app.VoicePlatformTest",
+      "--tests", "com.autovoice.app.ui.NavigationPanelTest",
       "--tests", "com.autovoice.app.navigation.NavigationRuntimeTest",
       "--tests", "com.autovoice.app.navigation.InTripEditingTest",
       "--tests", "com.autovoice.app.navigation.AmapExitPolicyTest",
@@ -215,6 +227,7 @@ if (mode === "full" && failures.length === 0) {
       "--tests", "com.autovoice.app.NavigationInputParityTest",
       "--tests", "com.autovoice.app.gateway.ContentEpochTest",
       "--tests", "com.autovoice.app.gateway.GatewayTtsAdapterTest",
+      ":dm:test", "--tests", "com.autovoice.dm.DmArchitectureTest",
       ":business:test", "--tests", "com.autovoice.business.BusinessGatewayBindingsTest",
       "--tests", "com.autovoice.business.navigation.NavigationEditCoordinatorTest",
       "--tests", "com.autovoice.business.navigation.InTripEditingTest",

@@ -1,5 +1,6 @@
 package com.autovoice.server.evaluation;
 
+import com.autovoice.server.app.EvaluationConfiguration;
 import com.autovoice.server.app.SkillRuntimeController;
 import com.autovoice.server.llm.DeepSeekLlmProvider;
 import okhttp3.OkHttpClient;
@@ -13,7 +14,7 @@ import org.springframework.core.env.Environment;
 @Configuration(proxyBeanMethods = false)
 @EnableAutoConfiguration
 @Import(EvaluationController.class)
-public class EvaluationApplication {
+public class EvaluationApplication implements EvaluationConfiguration {
     @Bean
     EvaluationRunner evaluationRunner(Environment environment) {
         var token = environment.getRequiredProperty("AUTOVOICE_EVALUATION_TOKEN");

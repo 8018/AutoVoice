@@ -5,7 +5,6 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.tngtech.archunit.core.domain.JavaClass;
 import com.tngtech.archunit.core.domain.JavaClasses;
 import com.tngtech.archunit.core.importer.ClassFileImporter;
-import com.tngtech.archunit.core.importer.ImportOption;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 
@@ -17,6 +16,7 @@ import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Properties;
 import java.util.Set;
 import java.util.TreeSet;
 import java.util.regex.Matcher;
@@ -24,6 +24,7 @@ import java.util.regex.Pattern;
 import java.util.stream.Stream;
 
 import static com.tngtech.archunit.lang.syntax.ArchRuleDefinition.noClasses;
+import static com.tngtech.archunit.library.dependencies.SlicesRuleDefinition.slices;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -151,13 +152,74 @@ class ServerArchitectureGuardTest {
     private static Path repoRoot;
 
     @BeforeAll
-    static void importProductionClasses() {
-        serverClasses = new ClassFileImporter()
-                .withImportOption(ImportOption.Predefined.DO_NOT_INCLUDE_TESTS)
-                .withImportOption(location -> !location.contains("test-fixtures") && !location.contains("testFixtures"))
-                .importPackages("com.autovoice.server");
+    static void importProductionClasses() throws IOException {
         repoRoot = locateRepoRoot();
-        assertTrue(!serverClasses.isEmpty(), "ArchUnit failed to import com.autovoice.server production classes");
+        serverClasses = productionClasses(System.getProperties());
+    }
+
+    // The app test classpath deliberately excludes the independent Boot applications.
+    // Read every main compiler output together so edges across modules are also resolved.
+    private static JavaClasses productionClasses(Properties outputs) throws IOException {
+        var modules = JSON.readTree(repoRoot.resolve("shared/architecture/module-graph.json").toFile())
+                .at("/server/modules");
+        var paths = new ArrayList<Path>();
+        for (var module : modules.properties()) {
+            String name = module.getKey().substring(1);
+            String classes = outputs.getProperty("server.api." + name, "");
+            String extra = outputs.getProperty("server.extra." + name);
+            if (extra != null) classes += java.io.File.pathSeparator + extra;
+            for (String path : classes.split(java.io.File.pathSeparator, -1)) {
+                assertTrue(!path.isBlank() && Files.isDirectory(Path.of(path)),
+                        "[ARCH-GUARD-S27] Missing production output for " + module.getKey() + " " + path);
+                paths.add(Path.of(path));
+            }
+        }
+        var classes = new ClassFileImporter().importPaths(paths);
+        assertTrue(!classes.isEmpty(), "[ARCH-GUARD-S27] No server production classes imported");
+        return classes;
+    }
+
+    @Test
+    void productionPackagesAreAcyclic() {
+        verifyPackageCycles(serverClasses);
+    }
+
+    private static void verifyPackageCycles(JavaClasses classes) {
+        slices().matching("(**)")
+                .should().beFreeOfCycles()
+                .because("[ARCH-GUARD-S27] Remediation: keep package dependencies one-way, including subpackages.")
+                .check(classes);
+    }
+
+    @Test
+    void independentApplicationsCannotHideProductionPackageCycles(@org.junit.jupiter.api.io.TempDir Path dir)
+            throws IOException {
+        var outputs = new Properties(System.getProperties());
+        for (String module : List.of("skill-manager", "tts-server")) {
+            var out = Files.createDirectory(dir.resolve(module));
+            String pkg = "com.autovoice.server." + module.replace("-", "");
+            var revision = Files.writeString(out.resolve("Revision.java"), """
+                    package %1$s.revision;
+                    import %1$s.report.Report;
+                    public record Revision(long id) {
+                        public Report asReport() { return new Report(this); }
+                    }
+                    """.formatted(pkg));
+            var report = Files.writeString(out.resolve("Report.java"), """
+                    package %1$s.report;
+                    import %1$s.revision.Revision;
+                    public record Report(Revision revision) {}
+                    """.formatted(pkg));
+            assertTrue(javax.tools.ToolProvider.getSystemJavaCompiler().run(null, null, null,
+                    "-proc:none", "-d", out.toString(), revision.toString(), report.toString()) == 0);
+            // Exercise both the regular Java output and additional main class directories.
+            outputs.setProperty((module.equals("skill-manager") ? "server.api." : "server.extra.") + module,
+                    out.toString());
+        }
+        var classes = productionClasses(outputs);
+        var error = org.junit.jupiter.api.Assertions.assertThrows(AssertionError.class, () -> verifyPackageCycles(classes));
+        assertTrue(error.getMessage().contains("S27") && error.getMessage().contains("skillmanager.revision")
+                && error.getMessage().contains("ttsserver.revision"), error::getMessage);
     }
 
     @Test
@@ -427,6 +489,31 @@ class ServerArchitectureGuardTest {
 
     @org.junit.jupiter.params.ParameterizedTest
     @org.junit.jupiter.params.provider.ValueSource(strings = {
+            "other = Map.of();",
+            "payload = Map.copyOf(payload); other = Map.of();",
+            "payload = snapshotPayload(payload); other = snapshotPayload(other);"
+    })
+    void telemetrySnapshotIsRequiredAndCannotAuthorizeOtherFields(String assignments,
+            @org.junit.jupiter.api.io.TempDir Path dir) throws Exception {
+        var file = dir.resolve("TelemetryEvent.java");
+        Files.writeString(file, """
+                package com.autovoice.server.contracts.telemetry;
+                import java.util.Map;
+                public record TelemetryEvent(Map<String,Object> payload, Map<String,Object> other) {
+                    public TelemetryEvent { %s }
+                    private static Map<String,Object> snapshotPayload(Map<String,Object> source) { return Map.of(); }
+                }
+                """.formatted(assignments));
+        assertTrue(javax.tools.ToolProvider.getSystemJavaCompiler().run(null, null, null,
+                "-proc:none", "-d", dir.toString(), file.toString()) == 0);
+        var error = org.junit.jupiter.api.Assertions.assertThrows(AssertionError.class,
+                () -> ContractCollections.verify(dir, Set.of()));
+        assertTrue(error.getMessage().contains("S14") && error.getMessage().contains(
+                assignments.contains("snapshotPayload") ? "TelemetryEvent.other" : "TelemetryEvent.payload"));
+    }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(strings = {
             "@interface ExtraMetadata {}",
             "class ErrorState extends Error {}",
             "enum Policy { ONE; final java.util.concurrent.atomic.AtomicInteger n = new java.util.concurrent.atomic.AtomicInteger(); int nextDecision(){return n.incrementAndGet();} }",
@@ -463,10 +550,45 @@ class ServerArchitectureGuardTest {
         assertTrue(error.getMessage().contains("S14"));
     }
 
+    @Test void releasePersistenceCannotConstructOrReachOrchestration() {
+        var classes = new ClassFileImporter().importPath(Path.of(System.getProperty("server.api.skill-manager")));
+        var writers = new HashSet<String>();
+        var stores = new HashSet<String>();
+        for (var type : classes) {
+            if (type.getSimpleName().endsWith("Store")) {
+                stores.add(type.getSimpleName());
+                checkPersistence(type, new HashSet<>());
+            }
+            for (var call : type.getMethodCallsFromSelf()) {
+                if (call.getTargetOwner().getSimpleName().equals("SkillPlatformReleaseStore")
+                        && call.getTarget().getName().equals("createRelease"))
+                    writers.add(type.getSimpleName());
+            }
+        }
+        assertTrue(stores.containsAll(Set.of("SkillPlatformStore", "SkillPlatformReleaseStore")));
+        assertTrue(writers.equals(Set.of("ReleaseWriter")), "[ARCH-GUARD-S16] " + writers
+                + " Remediation: keep connection pins and release insertion in ReleaseWriter.");
+    }
+
+    // Constructor/field injection alone misses local new expressions and helper factories.
+    private static void checkPersistence(JavaClass source, Set<JavaClass> visited) {
+        if (!visited.add(source)) return;
+        for (var edge : source.getDirectDependenciesFromSelf()) {
+            var target = edge.getTargetClass();
+            if (!target.getPackageName().equals(source.getPackageName())) continue;
+            assertTrue(!Set.of("PlatformManifests", "ConnectionPinWriter", "ReleaseWriter", "ReleaseQueries",
+                    "ReleaseProjection", "ReleaseTransitions", "SkillPlatformService", "SkillPlatformReleaseCoordinator",
+                    "RuntimePlatformFeed", "PublishedConnections").contains(target.getSimpleName()),
+                    () -> "[ARCH-GUARD-S16] " + edge.getDescription()
+                            + " Remediation: compose release policy outside persistence, including method bodies.");
+            checkPersistence(target, visited);
+        }
+    }
+
     @Test void releaseQueriesCannotIssueCommands() {
         Path path = Path.of(System.getProperty("server.api.skill-manager"));
         var classes = new ClassFileImporter().importPath(path);
-        var reads = Set.of("ReleaseQueries", "ReleaseEvidence", "ReleaseBuildEvidence", "ReleaseCommandEvidence", "RuntimePlatformFeed", "ReleaseTransitions", "PublishedConnections");
+        var reads = Set.of("ManifestCodec", "ReleaseQueries", "ReleaseEvidence", "ReleaseBuildEvidence", "ReleaseCommandEvidence", "RuntimePlatformFeed", "ReleaseTransitions", "PublishedConnections");
         var seen = new HashSet<String>();
         for (var type : classes) {
             for (var call : type.getMethodCallsFromSelf()) {
@@ -491,10 +613,10 @@ class ServerArchitectureGuardTest {
             for (var call : type.getMethodCallsFromSelf()) {
                 String owner = call.getTargetOwner().getSimpleName();
                 String method = call.getTarget().getName();
-                boolean forbidden = Set.of("ReleaseProjection", "ConnectionPinWriter", "SkillPlatformReleaseCoordinator",
+                boolean forbidden = Set.of("ReleaseProjection", "ReleaseWriter", "ConnectionPinWriter", "SkillPlatformReleaseCoordinator",
                         "SkillWebhookNotifier", "SkillPlatformService").contains(owner)
                         || ("PlatformManifests".equals(owner) && !Set.of("activeManifest", "activeReleaseSeq",
-                        "manifestForHash", "migrationAllowed", "parseManifest", "promptForManifest", "publishedPrompt").contains(method))
+                        "manifestForHash", "migrationAllowed", "promptForManifest", "publishedPrompt").contains(method))
                         || ("RuntimeManifestClient".equals(owner) && !Set.of("instanceIds", "status").contains(method))
                         || call.getTargetOwner().getPackageName().equals("java.sql")
                         || (owner.endsWith("Store") && !Set.of("legacy", "transaction", "requireTransaction",

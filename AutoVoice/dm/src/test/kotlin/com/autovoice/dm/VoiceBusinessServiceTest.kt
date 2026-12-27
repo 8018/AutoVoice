@@ -650,6 +650,22 @@ class VoiceBusinessServiceTest {
     }
 
     @Test
+    fun `realtime does not execute vehicle commands`() = runTest {
+        val output = RecordingOutput()
+        var executions = 0
+        val service = service(output, onExecute = { executions++ }, scope = backgroundScope)
+        val reply = StreamingAudioReply(
+            "audio/pcm", 16_000, 1, "pcm16",
+            kotlinx.coroutines.channels.Channel(), kotlinx.coroutines.CompletableDeferred(),
+        )
+        service.onRealtimeReply(7, "realtime-response", reply)
+        val intent = Intent("1.0", "window", "power_on", emptyMap(), 1.0, "test")
+        output.completeRealtime(AudioStreamEnd("开窗", intent))
+        assertEquals(0, executions)
+        service.close()
+    }
+
+    @Test
     fun `realtime intent executes with realtime scope while main dialogue is dormant`() = runTest {
         val output = RecordingOutput()
         var executions = 0

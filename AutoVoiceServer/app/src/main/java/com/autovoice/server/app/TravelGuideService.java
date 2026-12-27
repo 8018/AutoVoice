@@ -12,7 +12,7 @@ import com.autovoice.server.businesscatalog.speech.OnlineAudioSink;
 import com.autovoice.server.businesscatalog.speech.OperationSink;
 import com.autovoice.server.contracts.dialogue.Reply;
 import com.autovoice.server.contracts.SessionContext;
-import com.autovoice.server.contracts.SlotValue;
+import com.autovoice.server.businesscatalog.TravelPlan;
 import com.autovoice.server.businesscatalog.TravelGuideProvider;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -94,17 +94,10 @@ final class TravelGuideService implements TravelGuideProvider, AutoCloseable {
     @Override public Reply prepare(Reply reply, String text, SessionContext context,
                                    String utteranceId, OnlineAudioSink sink) {
         Intent intent = reply == null ? null : reply.intent();
-        if (intent == null || !"travel".equals(intent.domain()) || !"plan_guide".equals(intent.intent())) {
-            return reply;
-        }
-        SlotValue citySlot = intent.slots().get("city");
-        SlotValue daysSlot = intent.slots().get("days");
-        if (citySlot == null || daysSlot == null || !(citySlot.value() instanceof String cityValue)
-                || !(daysSlot.value() instanceof Number dayValue) || context == null) return reply;
-        String city = cityValue.strip();
-        int days = dayValue.intValue();
-        if (city.isBlank() || days < 1 || days > 3) return reply;
-        Task task = new Task(city, days, text, context, sink == null ? OnlineAudioSink.NOOP : sink);
+        var plan = TravelPlan.fromIntent(intent);
+        if (plan.isEmpty() || context == null) return reply;
+        Task task = new Task(plan.get().city(), plan.get().days(), text, context,
+                sink == null ? OnlineAudioSink.NOOP : sink);
         var owner = OperationSink.authority(sink);
         if (expiry.isShutdown()) {
             if (owner != null) owner.prepareTravel(new OperationSink.Travel() {

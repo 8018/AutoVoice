@@ -11,6 +11,9 @@ import java.sql.Statement;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
+import java.util.function.Supplier;
+import org.sqlite.SQLiteConfig.TransactionMode;
+import org.sqlite.SQLiteConnection;
 
 /** skill 表 SQLite 存储：短连接 + busy_timeout，模式同 telemetry 存储。 */
 public class SqliteSkillStore {
@@ -62,7 +65,7 @@ public class SqliteSkillStore {
         SkillPlatformSchema.ensure(this);
     }
 
-    private static boolean hasColumn(Connection connection, String table, String column) throws SQLException {
+    static boolean hasColumn(Connection connection, String table, String column) throws SQLException {
         try (PreparedStatement ps = connection.prepareStatement("PRAGMA table_info(" + table + ")");
              ResultSet rs = ps.executeQuery()) {
             while (rs.next()) {
@@ -74,10 +77,26 @@ public class SqliteSkillStore {
 
     private final ThreadLocal<Connection> borrowed = new ThreadLocal<>();
 
-    /** Synchronous local work only. DAOs close their handles, the outer scope owns commit. */
-    <T> T transaction(java.util.function.Supplier<T> work) {
+    /** Queries always run on a read-only snapshot. Writers must explicitly reserve a write transaction. */
+    <T> T transaction(Supplier<T> work) {
+        return transaction(work, true);
+    }
+
+    /** Local writes only. BEGIN IMMEDIATE reserves the writer before any reads, even
+     * across store instances. A deferred read-to-write upgrade can fail without
+     * invoking busy_timeout when the competing writer needs our read lock. */
+    <T> T serializedTransaction(Supplier<T> work) {
+        return transaction(work, false);
+    }
+
+    private <T> T transaction(Supplier<T> work, boolean snapshot) {
         if (borrowed.get() != null) throw new IllegalStateException("nested transaction");
         try (var db = connect()) {
+            if (snapshot) {
+                try (var sql = db.createStatement()) { sql.execute("PRAGMA query_only=ON"); }
+            } else {
+                db.unwrap(SQLiteConnection.class).getConnectionConfig().setTransactionMode(TransactionMode.IMMEDIATE);
+            }
             db.setAutoCommit(false);
             borrowed.set((Connection) java.lang.reflect.Proxy.newProxyInstance(
                     Connection.class.getClassLoader(), new Class<?>[]{Connection.class}, (proxy, method, args) -> {
@@ -91,7 +110,8 @@ public class SqliteSkillStore {
                     }));
             try {
                 T result = work.get();
-                db.commit();
+                // Xerial commit() immediately starts a second transaction in the same mode.
+                db.setAutoCommit(true);
                 return result;
             } catch (RuntimeException | Error | SQLException failure) {
                 try { db.rollback(); } catch (SQLException rollback) { failure.addSuppressed(rollback); }
@@ -104,8 +124,8 @@ public class SqliteSkillStore {
         }
     }
 
-    <T> T withinTransaction(java.util.function.Supplier<T> work) {
-        return borrowed.get() == null ? transaction(work) : work.get();
+    <T> T withinTransaction(Supplier<T> work) {
+        return borrowed.get() == null ? serializedTransaction(work) : work.get();
     }
 
     void requireTransaction() {

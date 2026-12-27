@@ -10,8 +10,14 @@ dependencies {
     api(project(":business:api"))
     api(project(":tts:api"))
     api(libs.coroutines.core)
+    testImplementation("org.ow2.asm:asm:9.7.1")
     testImplementation(libs.junit)
     testImplementation(libs.coroutines.test)
 }
 
-tasks.test { useJUnitPlatform() }
+val mainClasses = sourceSets.main.get().output.classesDirs
+tasks.test {
+    useJUnitPlatform()
+    inputs.files(mainClasses)
+    systemProperty("dm.mainClasses", mainClasses.asPath)
+}

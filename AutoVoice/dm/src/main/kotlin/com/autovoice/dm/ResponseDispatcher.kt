@@ -5,6 +5,7 @@ import com.autovoice.business.api.AdoptedInputHandler
 import com.autovoice.business.api.AdoptedTurn
 import com.autovoice.business.api.BusinessHandler
 import com.autovoice.business.api.BusinessResult
+import com.autovoice.business.api.OperationId
 import com.autovoice.tts.api.TtsOutput
 import com.autovoice.tts.api.RealtimePlaybackToken
 import com.autovoice.voicecore.ActionReply
@@ -213,8 +214,7 @@ class ResponseDispatcher(
     internal fun completeRealtime(token: RealtimePlaybackToken, end: AudioStreamEnd) {
         if (end.speakText.isNotBlank()) onReplyText(end.speakText)
         end.intent?.takeIf {
-            it.domain == "conversation" && com.autovoice.business.api.OperationId.from(it) ==
-                com.autovoice.business.api.OperationId.CONVERSATION_EXIT_CHAT
+            OperationId.from(it) == OperationId.CONVERSATION_EXIT_CHAT
         }?.let { intent ->
             val command = BusinessCommand(token.playbackOwner, intent)
             if (realtimeBusiness != null) realtimeBusiness(command, token.generation) { }

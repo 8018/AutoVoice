@@ -80,13 +80,9 @@ public final class SpeakTexts {
     }
 
     private static String planGuideSpeech(Intent intent) {
-        SlotValue city = slot(intent, "city");
-        SlotValue days = slot(intent, "days");
-        if (city == null || !(city.value() instanceof String s) || s.isBlank()
-                || days == null || !(days.value() instanceof Number n)) {
-            return "好的，已为您执行";
-        }
-        return "正在生成" + s.strip() + formatNumber(n) + "日游攻略";
+        return TravelPlan.fromIntent(intent)
+                .map(plan -> "正在生成" + plan.city() + plan.days() + "日游攻略")
+                .orElse("好的，已为您执行");
     }
 
     /** 从 waypoints JSON 文本提取途经点名称（顿号连接）；解析失败/无有效名称 → 空串。 */

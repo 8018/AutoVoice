@@ -187,7 +187,7 @@ class NavigationMapLifecycle(
         val adapter = adapter() ?: return UNKNOWN_START
         val identity = session.reserveStop(stopId) ?: return "正在确认导航状态"
         session.snapshot.search?.let {
-            session.cancelSearch()
+            session.cancelSearch(it)
             operations.finish(it.operationId, CANCELLED)
         }
         // Persist the claim before crossing the port, even if the process dies during stop().
@@ -215,7 +215,7 @@ class NavigationMapLifecycle(
     fun failSearch(id: String, identity: MapTripIdentity, outcome: MapOutcome) {
         val search = session.snapshot.search
         if (search?.pending(id, identity) != true) return
-        session.cancelSearch()
+        session.cancelSearch(search)
         operations.finish(id, outcome)
         update("暂未取得沿途地点")
     }

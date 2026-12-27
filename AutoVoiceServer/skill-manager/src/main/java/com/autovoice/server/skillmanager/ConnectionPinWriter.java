@@ -41,7 +41,7 @@ record ConnectionPinWriter(SkillPlatformStore store) {
 
     /** One-time #259 upgrade. Do not re-pin an absent or changed binding on ordinary startup or GET. */
     void upgrade(PlatformManifests manifests) {
-        store.legacy().transaction(() -> {
+        store.legacy().serializedTransaction(() -> {
             if (store.setting("platform_connection_pins_v2", null) != null) return null;
             var desired = manifests.desiredManifest();
             if (desired != null && store.setting(PublishedConnections.key(desired), null) == null) freeze(desired);

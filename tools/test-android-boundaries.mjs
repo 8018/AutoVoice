@@ -10,6 +10,28 @@ const win = process.platform === "win32";
 try {
   writeFileSync(dir + "/negative.gradle", `
 import org.gradle.api.attributes.*
+gradle.beforeProject { p ->
+    if (p.path != ':app' || p.rootProject.name != 'AutoVoice') return
+    p.pluginManager.withPlugin('com.android.application') {
+        def outside = p.rootProject.file('../shared/fixtures/navigation')
+        p.androidComponents.onVariants(p.androidComponents.selector().all()) { variant ->
+            if (variant.name == 'openDebug' && System.getenv('ANDROID_PROBE') == 'assets-variant') {
+                variant.sources.assets.addStaticSourceDirectory(outside.absolutePath)
+            }
+        }
+        if (System.getenv('ANDROID_PROBE') == 'res-variant') {
+            p.android.applicationVariants.all { variant ->
+                if (variant.name == 'openDebug') variant.registerGeneratedResFolders(p.files(p.provider { outside }))
+            }
+        }
+        p.androidComponents.finalizeDsl { android ->
+            switch (System.getenv('ANDROID_PROBE')) {
+                case 'assets-variable': android.sourceSets.debug.assets.srcDir(outside); break
+                case 'res-provider': android.sourceSets.androidTestOpen.res.srcDir(p.provider { outside }); break
+            }
+        }
+    }
+}
 gradle.projectsEvaluated {
     def root = gradle.rootProject
     if (root.name != 'AutoVoice') return
@@ -45,6 +67,13 @@ gradle.projectsEvaluated {
     }
     def probe = System.getenv('ANDROID_PROBE')
     def target = root.project(System.getenv('ANDROID_MODULE'))
+    def outside = root.file('../shared/fixtures/navigation')
+    if (target.path == ':app') {
+        if (probe == 'java-res-task') {
+            target.tasks.processOpenDebugJavaRes.from(target.provider { outside })
+        }
+        return
+    }
     if (probe == 'test-compile' || probe == 'test-runtime') {
         target.dependencies.add(probe == 'test-compile' ? 'testCompileOnly' : 'testRuntimeOnly',
             target.project(':common'))
@@ -64,6 +93,20 @@ gradle.projectsEvaluated {
         return
     }
     def lib = target.dependencies.create('com.squareup.okhttp3:okhttp:4.12.0')
+    if (probe.startsWith('worker-')) {
+        def fixture = target.configurations.detachedConfiguration(lib)
+        def worker = target.tasks.test
+        if (probe == 'worker-detached') worker.classpath += fixture
+        if (probe == 'worker-provider') worker.classpath += target.files(target.provider { fixture.files })
+        if (probe == 'worker-late') {
+            worker.outputs.upToDateWhen { false }
+            worker.doFirst { worker.classpath += fixture }
+        }
+        if (probe == 'worker-custom') target.tasks.register('anotherTest', Test) {
+            classpath = worker.classpath + target.files(root.file('common/build/classes/kotlin/main'))
+        }
+        return
+    }
     if (System.getenv('ANDROID_PROBE') == 'coordinate') {
         target.dependencies.add('implementation', lib)
     } else {
@@ -74,25 +117,36 @@ gradle.projectsEvaluated {
     }
 }
 `);
-  for (const [probe, expected, target = ":business", configuration = ""] of [
-    ["ports", null], ["coordinate", "A07"], ["file", "A04"],
+  for (const [probe, expected, target = ":business", configuration = "", task = "verifyModuleGraph"] of [
+    ["worker-detached", "A04", ":business", "test"],
+    ["worker-provider", "A04", ":tts", "test"],
+    ["worker-custom", "A04", ":business", "anotherTest"],
+    ["worker-late", "A04", ":business", "test", ":business:test"],
+    ["assets-variable", "B06", ":app"], ["res-provider", "B06", ":app"],
+    // Warm the real merge first. An extra AGP asset set can leave tracked inputs unchanged.
+    ["assets-owned", null, ":app", "", ":app:mergeOpenDebugAssets"],
+    ["assets-variant", "B06", ":app", "", ":app:mergeOpenDebugAssets"],
+    ["res-variant", "B06", ":app", "", ":app:packageOpenDebugResources"],
+    ["java-res-task", "B06", ":app", "", ":app:processOpenDebugJavaRes"],
+    ["ports", null, ":business", "", "verifyPortConsumers"], ["coordinate", "A07"], ["file", "A04"],
     ["test-compile", "A06", ":business", "testCompileClasspath"],
     ["test-runtime", "A06", ":tts", "testRuntimeClasspath"],
     ["test-transitive", "A06", ":business", "testRuntimeClasspath"],
     ["test-network", "A07", ":business", "testRuntimeClasspath"],
   ]) {
-    const args = [expected ? "verifyModuleGraph" : "verifyPortConsumers", "-I", dir.slice(cwd.length) + "/negative.gradle", "-PuseIflytekStub=true",
+    const args = [task, "-I", dir.slice(cwd.length) + "/negative.gradle", "-PuseIflytekStub=true",
       "--console=plain", "--max-workers=2"];
+    if (process.argv.includes("--offline")) args.push("--offline");
     const result = spawnSync(win ? "cmd.exe" : "./gradlew", win ? ["/d", "/c", "gradlew.bat", ...args] : args,
       { cwd, encoding: "utf8", env: { ...process.env, ANDROID_PROBE: probe, ANDROID_MODULE: target, CONSUMER_OUT: dir } });
     const output = result.stdout + result.stderr;
     if (!expected) {
       if (result.status !== 0) throw new Error(output);
-      console.log("Both composition roots compile with explicit :common:api");
+      console.log(probe === "ports" ? "Both composition roots compile with explicit :common:api" : "Owned assets merged before incremental probe");
       continue;
     }
     if (result.status !== 1 || !output.split("\n").some(
-      line => line.includes("[ARCH-GUARD-" + expected + "]") && line.includes(target + " (" + configuration))) {
+      line => line.includes("[ARCH-GUARD-" + expected + "]") && line.includes(expected === "B06" ? target + " mounts resource" : target + " (" + configuration))) {
       throw new Error(probe + " failed to trigger " + expected + "\n" + output);
     }
     console.log(probe + " rejected by " + expected);

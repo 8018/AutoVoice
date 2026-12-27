@@ -303,7 +303,8 @@ class SkillPlatformReleaseTest extends SkillPlatformReleaseFixture {
         try {
             var future = blockingService.runTaskAsync(task.taskId());
             assertTrue(started.await(5, TimeUnit.SECONDS));
-            // The synchronous retry endpoint must not start a second dispatch.
+            // Neither async nor synchronous retry may start a second dispatch.
+            assertEquals("running", blockingService.runTaskAsync(task.taskId()).get(5, TimeUnit.SECONDS).status());
             assertEquals("running", blockingService.runTaskNow(task.taskId()).status());
             assertEquals(1, calls.get());
             var cancelled = blockingService.cancelTask(task.taskId());

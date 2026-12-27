@@ -20,14 +20,19 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import com.autovoice.app.MainViewModel
 import com.autovoice.business.navigation.NavigationPanel
 import com.autovoice.navigation.Step
 import com.autovoice.business.navigation.SavedPlaceKind
 
 /** Keep the exact rendered object in every callback, even across a concurrent recomposition. */
 @Composable
-internal fun NavigationQuestion(panel: NavigationPanel, model: MainViewModel, allowSave: Boolean = false) {
+internal fun NavigationQuestion(
+    panel: NavigationPanel,
+    summaries: Map<String, String>,
+    onDrawn: (NavigationPanel) -> Unit,
+    onClick: (NavigationPanel, String?) -> Unit,
+    onSave: ((NavigationPanel, String, SavedPlaceKind) -> Unit)? = null,
+) {
     Surface(
         shape = RoundedCornerShape(18.dp),
         color = MaterialTheme.colorScheme.surfaceContainerHigh,
@@ -39,7 +44,7 @@ internal fun NavigationQuestion(panel: NavigationPanel, model: MainViewModel, al
                 .padding(14.dp)
                 .drawWithContent {
                     drawContent()
-                    model.navigationDrawn(panel)
+                    onDrawn(panel)
                 },
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
@@ -49,14 +54,11 @@ internal fun NavigationQuestion(panel: NavigationPanel, model: MainViewModel, al
                 fontWeight = FontWeight.SemiBold,
                 color = MaterialTheme.colorScheme.onSurface,
             )
-            val planId = panel.target?.takeIf {
-                panel.step == Step.ROUTES && model.uiState.value.navigationPanel === panel
-            }
             panel.options.forEachIndexed { index, (id, label) ->
-                val summary = planId?.let { model.navigationRuntime.routeSummary(it, id) }
+                val summary = summaries[id]
                 Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     FilledTonalButton(
-                        onClick = { model.navigationClick(panel, id) },
+                        onClick = { onClick(panel, id) },
                         shape = RoundedCornerShape(14.dp),
                         contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
                         modifier = Modifier.fillMaxWidth(),
@@ -66,11 +68,11 @@ internal fun NavigationQuestion(panel: NavigationPanel, model: MainViewModel, al
                             summary?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
                         }
                     }
-                    if (allowSave && panel.step == Step.CHOOSE_STOP) {
+                    if (onSave != null && panel.step == Step.CHOOSE_STOP) {
                         Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                             SavedPlaceKind.entries.forEach { kind ->
                                 TextButton(
-                                    onClick = { model.saveNavigationCandidate(panel, id, kind) },
+                                    onClick = { onSave(panel, id, kind) },
                                     contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp),
                                 ) {
                                     Text("设为${kind.label}", style = MaterialTheme.typography.labelMedium)
@@ -86,12 +88,12 @@ internal fun NavigationQuestion(panel: NavigationPanel, model: MainViewModel, al
             ) {
                 panel.confirm?.let { label ->
                     Button(
-                        onClick = { model.navigationClick(panel, label) },
+                        onClick = { onClick(panel, label) },
                         shape = CircleShape,
                     ) { Text(label) }
                 }
                 TextButton(
-                    onClick = { model.navigationClick(panel, null) },
+                    onClick = { onClick(panel, null) },
                     shape = CircleShape,
                 ) { Text(panel.cancelLabel) }
             }

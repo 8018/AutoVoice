@@ -42,7 +42,7 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
-import com.autovoice.app.ExternalRouteAction
+import com.autovoice.business.navigation.ExternalRouteAction
 import com.autovoice.app.navigation.NavigationRuntime
 import com.autovoice.app.navigation.NavigationRuntimeUi
 import com.autovoice.business.navigation.MapAlongCategory
@@ -199,7 +199,7 @@ internal fun NavigationRuntimePanel(
                             }
                         }
                     }
-                    TextButton(onClick = { runtime.cancelSearch() }) { Text("放弃沿途搜索") }
+                    TextButton(onClick = { runtime.cancelSearch(search) }) { Text("放弃沿途搜索") }
                 }
             }
         }

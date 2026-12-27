@@ -63,7 +63,7 @@ class TripEditor @JvmOverloads constructor(
     }
     private sealed interface Operation {
         data object Delete : Operation
-        data class Move(val position: String, val side: String) : Operation
+        data class Move(val position: String, val side: String, val anchorId: String? = null) : Operation
         data class Replace(val stop: EditStop) : Operation
         data class RemoveThenAdd(val stop: EditStop) : Operation
     }
@@ -117,19 +117,37 @@ class TripEditor @JvmOverloads constructor(
     fun ambiguous(text: String): Boolean =
         NavigationReferenceResolver.matches(text, current.stops, current.focus, current.added).size > 1
 
-    data class MoveQuestion(val prompt: String, val answers: List<String>)
+    class MoveQuestion internal constructor(
+        internal val revision: Long, internal val source: EditStop?,
+        internal val position: String, internal val side: String,
+    ) {
+        val prompt = if (source == null) "要移动哪个途经点？" else "要移到哪个途经点$side？"
+    }
 
-    /** Resolve the source before the anchor. Both ordinals refer to the same pre-move order. */
+    /** Resolve the source before the anchor. Both choices refer to the same pre-move order. */
     fun moveQuestion(text: String): MoveQuestion? {
         val (target, position, side) = move.matchEntire(command(text))?.destructured ?: return null
-        val source = ambiguous(target)
-        if (!source && (resolve(target) == null || side.isEmpty() || !ambiguous(position))) return null
-        val prompt = if (source) "要移动哪个途经点？" else "要移到哪个途经点$side？"
-        return MoveQuestion(prompt, current.stops.indices.map { index ->
-            val ordinal = "第${index + 1}个"
-            if (source) "${ordinal}移到$position$side" else "${target}移到$ordinal$side"
-        })
+        if (ambiguous(target)) return MoveQuestion(revision, null, position, side)
+        val source = resolve(target) ?: return null
+        return if (side.isNotEmpty() && ambiguous(position)) MoveQuestion(revision, source, position, side) else null
     }
+
+    fun answerMove(question: MoveQuestion, id: String, ask: (MoveQuestion) -> String): String {
+        if (question.revision != revision) return CLARIFY
+        val selected = current.stops.find { it.id == id } ?: return CLARIFY
+        val source = question.source ?: selected
+        if (source !in current.stops) return CLARIFY
+        if (question.source == null && question.side.isNotEmpty() && ambiguous(question.position))
+            return ask(MoveQuestion(revision, source, question.position, question.side))
+        val anchorId = id.takeIf { question.source != null }
+        return execute(current, Operation.Move(question.position, question.side, anchorId), source)
+    }
+
+    fun delete(id: String): String {
+        val stop = current.stops.find { it.id == id } ?: return CLARIFY
+        return execute(current, Operation.Delete, stop)
+    }
+
     var revision = 0L
         private set
     var lastAction: String? = null
@@ -213,8 +231,9 @@ class TripEditor @JvmOverloads constructor(
                     NavigationReferenceResolver.position(operation.position, before.stops.size)
                         ?: return "请说要移到第几个途经点"
                 } else {
-                    val anchor = before.resolve(operation.position)
-                        ?: return CLARIFY
+                    val anchor = if (operation.anchorId == null) before.resolve(operation.position)
+                        else before.stops.find { it.id == operation.anchorId }
+                    if (anchor == null) return CLARIFY
                     if (anchor == target) return "请选择另一个参照点"
                     next.indexOf(anchor) + if (operation.side.contains("后")) 1 else 0
                 }

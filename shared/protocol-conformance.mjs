@@ -14,6 +14,9 @@ ajv.addSchema(readJson("contracts/intent.schema.json"));
 ajv.addSchema(readJson("contracts/business-dialogue.schema.json"));
 const gatewayCheck = ajv.compile(readJson("contracts/gateway-messages.schema.json"));
 
+const travelSlotsCheck = ajv.compile(readJson("contracts/operations.json").operations
+  .find((entry) => entry.operationId === "travel.plan_guide").slotsSchema);
+
 export const REQUIRED_SCENARIOS = Object.freeze([
   "hello-ready",
   "text-request",
@@ -35,8 +38,12 @@ export const NORMALIZED_RESUME_TOKEN = "0".repeat(64);
 export const NORMALIZED_CLOCK = 1700000000000;
 
 export function gatewaySchemaErrors(frame) {
-  if (gatewayCheck(frame)) return [];
-  return [ajv.errorsText(gatewayCheck.errors, { separator: " | " })];
+  if (!gatewayCheck(frame)) return [ajv.errorsText(gatewayCheck.errors, { separator: " | " })];
+  const intent = frame.payload?.intent;
+  if (intent?.domain === "travel" && intent.intent === "plan_guide" && !travelSlotsCheck(intent.slots)) {
+    return [ajv.errorsText(travelSlotsCheck.errors, { separator: " | " })];
+  }
+  return [];
 }
 
 export function readTranscripts(dir) {
@@ -194,7 +201,10 @@ function checkSemantics(transcript, push) {
           schemaVersion: "1.0",
           domain: "travel",
           intent: "plan_guide",
-          slots: {},
+          slots: {
+            city: { type: "string", value: "杭州" },
+            days: { type: "number", value: 2 },
+          },
           confidence: 1.0,
           source: "llm.plan_travel",
         },
@@ -431,6 +441,18 @@ export function validateTranscriptSet(transcripts, label = "transcripts") {
  */
 export function runTamperSelfTests(transcripts) {
   const cases = [
+    {
+      label: "travel reply missing days",
+      scenario: "travel-start",
+      schemaMustAccept: false,
+      mutate({ frames }) { delete frames[2].payload.intent.slots.days; },
+    },
+    {
+      label: "fractional travel days",
+      scenario: "travel-start",
+      schemaMustAccept: false,
+      mutate({ frames }) { frames[2].payload.intent.slots.days.value = 1.9; },
+    },
     {
       label: "misdirect duplicate rejection to original text wait",
       scenario: "retry-text",

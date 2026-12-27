@@ -74,7 +74,7 @@ record ReleaseEvidence(SkillPlatformStore store, PlatformManifests manifests) {
                     && !pointer.equals(Long.toString(parent.releaseSeq()))) throw conflict();
             String raw = store.setting(prefix + "manifest", "");
             if (raw.isEmpty()) continue;
-            var old = manifests.parseManifest(raw);
+            var old = ManifestCodec.parse(raw);
             if (!desired.equals(old) && !parent.equals(old)) throw conflict();
         }
         String id = store.setting("platform_active_release_id", "");
@@ -87,7 +87,7 @@ record ReleaseEvidence(SkillPlatformStore store, PlatformManifests manifests) {
 
     boolean matches(ReleaseView release, RuntimeManifest desired) {
         return desired.equals(manifests.activeManifest())
-                && desired.equals(manifests.parseManifest(store.setting("platform_desired_manifest", "")))
+                && desired.equals(ManifestCodec.parse(store.setting("platform_desired_manifest", "")))
                 && Long.toString(release.seq()).equals(store.setting("platform_active_release_seq", ""))
                 && release.releaseId().equals(store.setting("platform_active_release_id", ""))
                 && Long.toString(release.seq()).equals(store.setting("platform_desired_release_seq", ""))
@@ -102,6 +102,6 @@ record ReleaseEvidence(SkillPlatformStore store, PlatformManifests manifests) {
                 || !"0".equals(store.setting("platform_active_release_seq", ""))
                 || !"0".equals(store.setting("platform_desired_release_seq", "0"))) return false;
         String raw = store.setting("platform_desired_manifest", "");
-        return raw.isEmpty() || active.equals(manifests.parseManifest(raw));
+        return raw.isEmpty() || active.equals(ManifestCodec.parse(raw));
     }
 }

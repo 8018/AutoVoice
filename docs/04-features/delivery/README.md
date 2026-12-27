@@ -2,6 +2,8 @@
 
 [返回文档中心](../../README.md)
 
+[跨 Agent 工作区与换机](../../../.agents/skills/autovoice-workspaces/SKILL.md) · [独立评审](../../reviews/README.md) · [架构验收](../../architecture/README.md) · [交付记录](../../deliveries/README.md)
+
 对应历史原稿与合并关系见 [路径对照表](../../00-standards/document-map.md)。
 
 | 类别 | 阅读入口 | 仓库路径 |

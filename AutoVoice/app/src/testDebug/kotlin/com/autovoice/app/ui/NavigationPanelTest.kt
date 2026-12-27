@@ -5,8 +5,9 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createComposeRule
-import com.autovoice.app.ExternalRouteAction
+import com.autovoice.business.navigation.ExternalRouteAction
 import com.autovoice.app.createRuntime
+import com.autovoice.app.routeSummaries
 import com.autovoice.business.navigation.NavigationPanel
 import com.autovoice.app.navigation.NavigationRuntimeUi
 import com.autovoice.navigation.Step
@@ -65,6 +66,19 @@ class NavigationPanelTest {
         compose.runOnIdle { assertEquals(listOf(ExternalRouteAction.ADD, ExternalRouteAction.DELETE), actions) }
     }
 
+    @Test fun staleHandoffButtonReachesTheViewModelAndCannotOpenADraft() {
+        val shown = NavigationRuntimeUi(externalKey = "expired",
+            externalTrip = NavigationTrip(NavigationTarget("南站", 31.1, 121.4)))
+        compose.setContent {
+            NavigationRuntimePanel(shown, model.navigationRuntime, editExternal = model::editExternalRoute)
+        }
+        compose.onNodeWithText("添加途经点").performClick()
+        compose.runOnIdle {
+            assertEquals("行程记录已变化，请重新选择", model.uiState.value.lastReplyText)
+            assertNull(model.uiState.value.navigationPanel)
+        }
+    }
+
     @Test fun activeTripShowsFreshProgressAndRequiresStopConfirmation() {
         val id = MapTripIdentity("trip", 1, "path")
         val station = NavigationTarget("南站", 31.1, 121.4)
@@ -86,11 +100,40 @@ class NavigationPanelTest {
         compose.onNodeWithText("剩余时间和里程暂时未知").assertExists()
     }
 
+    @Test fun routeSummariesFollowTheExactQuestionPlanAndPathAcrossRedraws() {
+        val panel = NavigationPanel(TaskKey("i", "t", 1), "e", "选择路线",
+            listOf("path" to "推荐"), null, Step.ROUTES, "plan", false)
+        val estimate = "40秒 · 800米 · 收费约2元"
+        var state by mutableStateOf(com.autovoice.app.UiState(navigationPanel = panel,
+            embedded = NavigationRuntimeUi(routeSummaries = mapOf(("plan" to "path") to estimate))))
+        val drawn = mutableListOf<NavigationPanel>()
+        val clicks = mutableListOf<Pair<NavigationPanel, String?>>()
+        lateinit var host: android.view.View
+        compose.setContent {
+            host = androidx.compose.ui.platform.LocalView.current
+            NavigationQuestion(panel, state.routeSummaries(panel), { drawn.add(it) }, { shown, id -> clicks += shown to id })
+        }
+        compose.onNodeWithText(estimate, useUnmergedTree = true).assertExists()
+        // Robolectric can expose semantics before the first actual draw.
+        compose.runOnIdle {
+            val bitmap = android.graphics.Bitmap.createBitmap(host.width, host.height, android.graphics.Bitmap.Config.ARGB_8888)
+            host.draw(android.graphics.Canvas(bitmap))
+        }
+        compose.onNodeWithText("1. 推荐").performClick()
+        compose.runOnIdle {
+            assertTrue(drawn.isNotEmpty() && drawn.all { it === panel })
+            assertEquals(listOf(panel to "path"), clicks)
+            assertTrue(state.copy(navigationPanel = null).routeSummaries(panel).isEmpty())
+            state = state.copy(embedded = NavigationRuntimeUi(routeSummaries = mapOf(("next" to "path") to estimate)))
+        }
+        compose.onNodeWithText(estimate, useUnmergedTree = true).assertDoesNotExist()
+    }
+
     @Test fun staleChoicesCannotChangeTheCurrentTripOrAddressBook() {
         val stale = NavigationPanel(TaskKey("i", "t", 1), "e", "选择目的地",
             listOf("south" to "南站"), null, Step.CHOOSE_STOP, "destination", false)
         val before = model.uiState.value.savedPlaces
-        compose.setContent { NavigationQuestion(stale, model, allowSave = true) }
+        compose.setContent { NavigationQuestion(stale, emptyMap(), model::navigationDrawn, model::navigationClick, model::saveNavigationCandidate) }
         compose.onNodeWithText("1. 南站").performClick()
         compose.onNodeWithText("设为" + SavedPlaceKind.entries.first().label).performClick()
         compose.onNodeWithText("取消草稿").performClick()

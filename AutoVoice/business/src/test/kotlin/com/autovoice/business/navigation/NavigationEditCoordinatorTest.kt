@@ -6,7 +6,7 @@ import org.junit.jupiter.api.Test
 class NavigationEditCoordinatorTest {
     private val session = NavigationRouteSession { 0L }
     private val trip = NavigationTrip(NavigationTarget("旧终点", 30.0, 120.0))
-    private val next = NavigationTrip(NavigationTarget("新终点", 31.0, 121.0))
+    private val next = trip.copy(waypoints = listOf(NavigationTarget("学校", 31.0, 121.0)))
     private val identity = MapTripIdentity("trip", 1, "original")
     private val timers = mutableListOf<Runnable>()
     private var last: String? = null
@@ -15,7 +15,7 @@ class NavigationEditCoordinatorTest {
     private var onPermission: () -> Unit = {}
     private var onPrepare: () -> Unit = {}
     private var synchronous = false
-    private var failures = 0
+    private val failures get() = dialog.failures
     private val scheduler = object : EditScheduler {
         override fun elapsedMs() = now
         override fun isMainThread() = true
@@ -49,11 +49,13 @@ class NavigationEditCoordinatorTest {
         { last = it }, { last }, Int::toString, Int::toString,
     )
 
+    private val dialog = EditConfirmation({ "key" }, edits::editableTrip, { now }, edits::previewEdit, edits::prepareVerification)
+
     init {
         val start = MapStart("trip", "plan", "original")
         session.restoreStart(start)
         check(session.started(start, identity, MapActiveTrip(identity, trip)))
-        edits.previewEdit("key", next) { assertNotNull(it) }
+        dialog.add(next.waypoints.single())
     }
 
     private fun applyReceipt(edit: MapEdit) {
@@ -61,20 +63,22 @@ class NavigationEditCoordinatorTest {
     }
 
     @Test fun permissionReturnsExactlyAtPreviewDeadline() {
+        now = 30_000
+        dialog.confirm()
         now = 59_999
         onPermission = { now++ }
-        edits.commitEdit("key", next) { failures++ }
+        dialog.verify()
         assertEquals(1, failures)
         assertNull(submitted)
         assertFalse(edits.pending)
-        assertTrue(edits.commitEdit("key", next).contains("重新预览"))
+        assertNull(dialog.verify())
     }
 
     @Test fun preparationConsumesLastMillisecondOfTaskGrantBeforePreviewExpires() {
-        now = 999
+        dialog.confirm()
+        now = 29_999
         onPrepare = { now++ }
-        val ticket = InTripEditing.Ticket({ true }, { now < 1_000 }) { _, submit -> submit { failures++ } }
-        edits.editVerification("key", next, ticket)(true)
+        dialog.verify()
         assertNull(submitted)
         assertFalse(edits.pending)
         assertEquals(1, failures)
@@ -82,13 +86,15 @@ class NavigationEditCoordinatorTest {
 
     @Test fun permissionCallbackCanInvalidateEvenAnIdenticalRoute() {
         onPermission = edits::invalidatePreview
-        edits.commitEdit("key", next) { failures++ }
+        dialog.confirm()
+        dialog.verify()
         assertEquals(1, failures)
         assertNull(submitted)
     }
 
     @Test fun lateReceiptAfterTimeoutWinsOnlyOnce() {
-        edits.commitEdit("key", next) { failures++ }
+        dialog.confirm()
+        dialog.verify()
         timers.forEach { it.run() }
         assertEquals(NavigationEditCoordinator.UNKNOWN_EDIT, last)
         val edit = requireNotNull(submitted)
@@ -103,17 +109,18 @@ class NavigationEditCoordinatorTest {
 
     @Test fun synchronousSuccessWinsOverReturnAndPreviewIsConsumed() {
         synchronous = true
-        assertEquals("已确认改线", edits.commitEdit("key", next) { failures++ })
-        assertEquals("行程或预览已变更，请重新预览", edits.commitEdit("key", next) { failures++ })
+        dialog.confirm()
+        assertEquals("已确认改线", dialog.verify())
+        assertNull(dialog.verify())
+        assertEquals(1, dialog.lookups)
         assertEquals(0, failures)
         assertFalse(edits.pending)
     }
 
     @Test fun routeChangeDuringVerificationRejectsSubmission() {
-        val ticket = InTripEditing.Ticket({ true }) { _, submit -> submit { failures++ } }
-        val finish = edits.editVerification("key", next, ticket)
+        dialog.confirm()
         assertTrue(session.changeRoute(identity, "another"))
-        finish(true)
+        dialog.verify()
         assertEquals(1, failures)
         assertNull(submitted)
     }

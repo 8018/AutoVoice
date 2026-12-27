@@ -32,11 +32,10 @@ final class SkillPlatformReleaseStore {
                               String contentHash, String manifestJson, String status, Long rollbackTargetSeq,
                               String reason, String actor, String sessionId, String idempotencyKey,
                               String sourceCandidateHash, List<String> targets) {
+        store.requireTransaction();
         long now = clock.getAsLong();
         long seq;
         try (var c = store.connect()) {
-            boolean standalone = c.getAutoCommit();
-            if (standalone) c.setAutoCommit(false);
             try (var q = c.prepareStatement("""
                     INSERT INTO platform_releases(release_id,parent_seq,base_hash,candidate_hash,content_hash,
                     manifest_json,status,rollback_target_seq,reason,actor,session_id,idempotency_key,
@@ -73,7 +72,6 @@ final class SkillPlatformReleaseStore {
                 q.setLong(3, now);
                 q.executeUpdate();
             }
-            if (standalone) c.commit();
         } catch (SQLException e) {
             if (e.getMessage() != null && e.getMessage().contains("UNIQUE")) {
                 throw new IllegalStateException("idempotent_duplicate", e);
@@ -163,6 +161,28 @@ final class SkillPlatformReleaseStore {
                 r.getString("reason"), r.getString("actor"), r.getString("session_id"),
                 r.getString("idempotency_key"), r.getLong("created_at"), nullableLong(r, "confirmed_at"),
                 nullableLong(r, "activated_at"), List.copyOf(targets), List.copyOf(events), null);
+    }
+
+    long receiptVersion(long seq) {
+        store.requireTransaction();
+        try (var c = store.connect(); var q = c.prepareStatement(
+                "SELECT receipt_version FROM platform_releases WHERE seq=?")) {
+            q.setLong(1, seq);
+            try (var r = q.executeQuery()) {
+                if (!r.next()) throw SkillPlatformRules.conflict("发布记录已变化");
+                return r.getLong(1);
+            }
+        } catch (SQLException e) { throw new IllegalStateException("receipt version read failed", e); }
+    }
+
+    // Even an identical unreachable observation supersedes every earlier in-flight poll.
+    void advanceReceiptVersion(long seq) {
+        store.requireTransaction();
+        try (var c = store.connect(); var q = c.prepareStatement(
+                "UPDATE platform_releases SET receipt_version=receipt_version+1 WHERE seq=?")) {
+            q.setLong(1, seq);
+            if (q.executeUpdate() != 1) throw SkillPlatformRules.conflict("发布记录已变化");
+        } catch (SQLException e) { throw new IllegalStateException("receipt version update failed", e); }
     }
 
     void updateReleaseStatus(long seq, String status, Long activatedAt) {

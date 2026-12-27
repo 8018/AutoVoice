@@ -72,7 +72,7 @@ public final class SkillPlatformService implements AutoCloseable {
 
     boolean readOnlyAuthorized() { return manifests.readOnlyAuthorized(); }
     public boolean migrationAllowed() { return manifests.migrationAllowed(); }
-    RuntimeManifest parseManifest(String json) { return manifests.parseManifest(json); }
+    RuntimeManifest parseManifest(String json) { return ManifestCodec.parse(json); }
     RuntimeManifest activeManifest() { return manifests.activeManifest(); }
     RuntimeManifest desiredManifest() { return manifests.desiredManifest(); }
     long activeReleaseSeq() { return manifests.activeReleaseSeq(); }
@@ -117,7 +117,7 @@ public final class SkillPlatformService implements AutoCloseable {
         return sources.revokeCredential(connectionId, actor, sessionId);
     }
     public PromptState savePrompt(String scope, String value, Integer baseRevision, String actor) {
-        return legacy.transaction(() -> catalog.savePrompt(scope, value, baseRevision, actor));
+        return legacy.serializedTransaction(() -> catalog.savePrompt(scope, value, baseRevision, actor));
     }
     public PromptState promptState(String scope) { return legacy.transaction(() -> catalog.promptState(scope)); }
 

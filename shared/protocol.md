@@ -458,7 +458,9 @@ partial/final 或内容自行推断。TTS 回声和识别稳定性属于 ASR/AEC
 ### 4.4 reply
 
 行程攻略先用普通 `reply.kind=action` 下发 `intent.domain=travel`、
-`intent.intent=plan_guide`，槽位为 `city`（string）和 `days`（number），播报文本为“正在生成…”。
+`intent.intent=plan_guide`，播报文本为“正在生成…”。必填槽位为 `city`（string，非空白，最多 30 个 Unicode 码点）
+和 `days`（类型标签 `number`，值必须为 1–3 的整数，允许 `2.0`，拒绝 `1.9` 和字符串 `"2"`）。
+用户泛问未指定天数时，模型应显式填写 1，缺失天数的工具调用或业务标志无效。
 客户端经过端侧仲裁、当前轮校验和业务执行边界后打开生成中弹窗，并发送
 `travel_start {segmentId,utteranceId}`。服务端只接受本连接已下发且输出许可仍有效的业务标志。
 随后逐帧发送 `document_stream {segmentId,utteranceId,format:"text/markdown",

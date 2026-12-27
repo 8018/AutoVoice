@@ -583,13 +583,22 @@ export function verifyOperationsConsistency(rootDir = DEFAULT_ROOT) {
       const city = tool?.properties?.city;
       const days = tool?.properties?.days;
       const slot = (name) => schema?.properties?.[name];
-      if (city?.type !== slot("city")?.properties?.type?.const
-          || city?.maxLength !== slot("city")?.properties?.value?.maxLength) {
+      reportSetDiff(issues, "plan_travel required arguments", tool?.required ?? [], ["city", "days"]);
+      for (const name of ["city", "days"]) {
+        reportSetDiff(issues, `plan_travel ${name} required fields`, slot(name)?.required ?? [], ["type", "value"]);
+      }
+      const cityValue = slot("city")?.properties?.value;
+      if (city?.type !== "string" || city.type !== slot("city")?.properties?.type?.const
+          || city.type !== cityValue?.type || city.minLength !== 1 || city.maxLength !== 30
+          || city.minLength !== cityValue?.minLength || city.maxLength !== cityValue?.maxLength) {
         issues.push("VehicleAgentTools plan_travel city type/length disagrees with catalog city slot schema");
       }
-      if (days?.type !== "integer" || days?.minimum !== slot("days")?.properties?.value?.minimum
-          || days?.maximum !== slot("days")?.properties?.value?.maximum) {
-        issues.push("VehicleAgentTools plan_travel days bounds disagree with catalog days slot schema");
+      const daysValue = slot("days")?.properties?.value;
+      if (slot("days")?.properties?.type?.const !== "number"
+          || days?.type !== "integer" || days.type !== daysValue?.type
+          || days.minimum !== 1 || days.maximum !== 3
+          || days.minimum !== daysValue?.minimum || days.maximum !== daysValue?.maximum) {
+        issues.push("VehicleAgentTools plan_travel days type or bounds disagree with catalog days slot schema");
       }
     }
   });

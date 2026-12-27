@@ -241,10 +241,11 @@ class NavigationRouteSession(private val elapsedMs: () -> Long) {
     }
 
     fun expireSearch(expected: MapSearch): Boolean =
-        snapshot.search === expected && !expected.isFresh(elapsedMs()) && cancelSearch()
+        snapshot.search === expected && !expected.isFresh(elapsedMs()) && cancelSearch(expected)
 
-    fun cancelSearch(): Boolean {
-        if (snapshot.search == null) return false
+    fun cancelSearch(expected: MapSearch): Boolean {
+        val current = snapshot.search ?: return false
+        if (current.operationId != expected.operationId || current.identity != expected.identity) return false
         snapshot = snapshot.copy(search = null)
         return true
     }

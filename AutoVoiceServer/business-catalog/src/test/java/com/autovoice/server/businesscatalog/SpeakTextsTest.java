@@ -5,6 +5,7 @@ import com.autovoice.server.contracts.*;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
 import java.util.Map;
+import java.util.List;
 import org.junit.jupiter.api.Test;
 
 /** Locks the operationId-keyed template branches checked by AC-ARCH-5. */
@@ -16,6 +17,13 @@ class SpeakTextsTest {
 
     private static String speak(String domain, String intent) {
         return SpeakTexts.speak(intent(domain, intent, Map.of()));
+    }
+
+    @Test void invalidDaysNeverAppearInGuideSpeech() {
+        for (var days : List.of(SlotValue.number(1.5), SlotValue.number(4), SlotValue.stringValue("2"))) {
+            assertEquals("好的，已为您执行", SpeakTexts.speak(intent("travel", "plan_guide",
+                    Map.of("city", SlotValue.stringValue("北京"), "days", days))));
+        }
     }
 
     @Test

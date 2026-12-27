@@ -4,7 +4,7 @@ import com.autovoice.server.contracts.invite.ProviderPricing;
 import com.autovoice.server.contracts.StageGate;
 import com.autovoice.server.contracts.asr.AsrProvider;
 import com.autovoice.server.businesscatalog.DialogueControlNlu;
-import com.autovoice.server.contracts.dialogue.LlmProvider;
+import com.autovoice.server.businesscatalog.context.LocationContextEnricher;
 import com.autovoice.server.contracts.OnlineAsrSink;
 import com.autovoice.server.businesscatalog.speech.OnlineAudioSink;
 import com.autovoice.server.businesscatalog.speech.OperationSink;
@@ -20,7 +20,6 @@ import com.autovoice.server.contracts.SessionContext;
 import com.autovoice.server.contracts.asr.StreamingAsrProvider;
 import com.autovoice.server.contracts.asr.StreamingAsrSession;
 import com.autovoice.server.contracts.Intent;
-import com.autovoice.server.speechclassic.ClassicOnlineSpeechProvider;
 
 import java.util.Locale;
 import java.util.Map;
@@ -60,63 +59,33 @@ public final class HybridBusinessChatSpeechProvider
             "退出闲聊", "结束闲聊", "不聊了", "先不聊了", "停止聊天", "结束聊天");
 
     private final AsrProvider asr;
-    private final ClassicOnlineSpeechProvider businessDelegate;
+    private final BusinessSpeechDelegate businessDelegate;
     private final OnlineSpeechProvider chatSpeech;
     private final QwenOmniRealtimeChatProvider realtimeChat;
-    private final com.autovoice.server.businesscatalog.context.LocationContextEnricher locationEnricher;
+    private final LocationContextEnricher locationEnricher;
     /** Active chat domains, ordered by admission sequence for deterministic bounded eviction. */
     private final ConcurrentHashMap<String, Long> chatSessions = new ConcurrentHashMap<>();
+    private final AtomicLong streamSequence = new AtomicLong();
     private final AtomicLong chatSequence = new AtomicLong();
     private final AtomicBoolean closed = new AtomicBoolean();
     /** D06a 在途索引:复合键(主体/会话/轮次),消除跨设备同名轮次的登记冲突。 */
     private final com.autovoice.server.speechqwenomni.TurnIndex<OnlineSpeechResult> active =
             new com.autovoice.server.speechqwenomni.TurnIndex<>();
 
-    public HybridBusinessChatSpeechProvider(AsrProvider asr, LlmProvider businessLlm,
+    public HybridBusinessChatSpeechProvider(AsrProvider asr, BusinessSpeechDelegate business,
                                             OnlineSpeechProvider chatSpeech) {
-        this(asr, businessLlm, chatSpeech, null);
+        this(asr, business, chatSpeech, null, LocationContextEnricher.NONE);
     }
 
-    public HybridBusinessChatSpeechProvider(AsrProvider asr, LlmProvider businessLlm,
-                                            OnlineSpeechProvider chatSpeech,
-                                            QwenOmniRealtimeChatProvider realtimeChat) {
-        this(asr, businessLlm, chatSpeech, realtimeChat,
-                com.autovoice.server.businesscatalog.TravelGuideProvider.NONE);
-    }
-
-    public HybridBusinessChatSpeechProvider(AsrProvider asr, LlmProvider businessLlm,
-                                            OnlineSpeechProvider chatSpeech,
-                                            QwenOmniRealtimeChatProvider realtimeChat,
-                                            com.autovoice.server.businesscatalog.TravelGuideProvider travelGuide) {
-        this(asr, businessLlm, chatSpeech, realtimeChat, travelGuide,
-                com.autovoice.server.businesscatalog.context.LocationContextEnricher.NONE);
-    }
-
-    public HybridBusinessChatSpeechProvider(AsrProvider asr, LlmProvider businessLlm,
-            OnlineSpeechProvider chatSpeech,
-            QwenOmniRealtimeChatProvider realtimeChat,
-            com.autovoice.server.businesscatalog.TravelGuideProvider travelGuide,
-            com.autovoice.server.businesscatalog.context.LocationContextEnricher locationEnricher) {
-        this(asr, businessLlm, chatSpeech, realtimeChat, travelGuide, locationEnricher, com.autovoice.server.contracts.dialogue.BusinessDialogue.NONE);
-    }
-
-    public HybridBusinessChatSpeechProvider(AsrProvider asr, LlmProvider businessLlm,
-            OnlineSpeechProvider chatSpeech,
-            QwenOmniRealtimeChatProvider realtimeChat,
-            com.autovoice.server.businesscatalog.TravelGuideProvider travelGuide,
-            com.autovoice.server.businesscatalog.context.LocationContextEnricher locationEnricher,
-            com.autovoice.server.contracts.dialogue.BusinessDialogue businessDialogue) {
-        this.asr = asr;
-        this.businessDelegate = new ClassicOnlineSpeechProvider(
-                asr,
-                businessLlm,
-                travelGuide == null ? com.autovoice.server.businesscatalog.TravelGuideProvider.NONE : travelGuide,
-                locationEnricher == null ? com.autovoice.server.businesscatalog.context.LocationContextEnricher.NONE : locationEnricher,
-                java.util.Objects.requireNonNull(businessDialogue, "businessDialogue"));
+    /** The composition root owns shared business dependencies. This router owns the chat HTTP provider. */
+    public HybridBusinessChatSpeechProvider(AsrProvider asr, BusinessSpeechDelegate business,
+            OnlineSpeechProvider chatSpeech, QwenOmniRealtimeChatProvider realtimeChat,
+            LocationContextEnricher locationEnricher) {
+        this.asr = java.util.Objects.requireNonNull(asr, "asr");
+        this.businessDelegate = java.util.Objects.requireNonNull(business, "business");
         this.chatSpeech = chatSpeech;
         this.realtimeChat = realtimeChat;
-        this.locationEnricher = locationEnricher == null
-                ? com.autovoice.server.businesscatalog.context.LocationContextEnricher.NONE : locationEnricher;
+        this.locationEnricher = locationEnricher == null ? LocationContextEnricher.NONE : locationEnricher;
     }
 
     @Override
@@ -196,25 +165,17 @@ public final class HybridBusinessChatSpeechProvider
         }
         var ticket = OperationSink.stages(audioSink).reserve(ProviderPricing.ASR);
         StreamingAsrSession session = streaming.start(context, asrSink);
-        return new OperationSink.Stream() {
-            @Override public synchronized void append(byte[] chunk) {
-                if (chunk == null || chunk.length == 0) return;
-                session.append(chunk);
-            }
-            @Override public CompletableFuture<OnlineSpeechResult> finish(OperationSink documents) {
-                OnlineAudioSink output = documents == null ? audioSink : documents;
-                return session.finishWithin(streaming.finishTimeoutMs(), TimeUnit.MILLISECONDS)
-                        .thenCompose(text -> {
-                    if (text == null || text.isBlank()) {
-                        return CompletableFuture.failedFuture(new IllegalStateException("ASR returned blank text"));
-                    }
-                    ticket.settle(ProviderPricing.fixed(ProviderPricing.ASR));
-                    return track(context, utteranceId, output, route(
-                            context, utteranceId, text.trim(), text.trim(), output));
-                });
-            }
-            @Override public void cancel() { session.cancel(); }
-        };
+        var stream = new HybridInputStream(session, streaming.finishTimeoutMs(), audioSink, (text, output) -> {
+            if (closed.get() || !OperationSink.active(output)) return OperationSink.revoked();
+            ticket.settle(ProviderPricing.fixed(ProviderPricing.ASR));
+            return route(context, utteranceId, text, text, output);
+        });
+        var key = requestKey(context, utteranceId);
+        active.put(RequestKey.of(key.subject(), key.session(), key.turn(),
+                "stream-" + streamSequence.incrementAndGet()), stream.result());
+        // close() may have drained the index while the provider was opening the session.
+        if (closed.get()) stream.cancel();
+        return stream;
     }
 
     private CompletableFuture<OnlineSpeechResult> track(

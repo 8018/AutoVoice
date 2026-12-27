@@ -4,6 +4,7 @@ import com.autovoice.server.contracts.AttemptTicket;
 import com.autovoice.server.contracts.StageGate;
 
 import com.autovoice.server.contracts.Intent;
+import com.autovoice.server.businesscatalog.TravelPlan;
 import com.autovoice.server.businesscatalog.NewsSlot;
 import com.autovoice.server.businesscatalog.speech.OnlineAudioSink;
 import com.autovoice.server.businesscatalog.speech.OperationSink;
@@ -165,12 +166,9 @@ final class GatewayStreamEndpoint implements AutoCloseable {
                 }), 5, TimeUnit.SECONDS);
             }
         }
-        if (result.intent() != null && "travel".equals(result.intent().domain())
-                && "plan_guide".equals(result.intent().intent())) {
-            if (segmentId != null) {
-                st.travelReady.put(utteranceId, permit);
-                permit.revoked().thenRun(() -> st.travelReady.remove(utteranceId, permit));
-            }
+        if (segmentId != null && TravelPlan.fromIntent(result.intent()).isPresent()) {
+            st.travelReady.put(utteranceId, permit);
+            permit.revoked().thenRun(() -> st.travelReady.remove(utteranceId, permit));
         }
         return result;
     }
@@ -264,6 +262,10 @@ final class GatewayStreamEndpoint implements AutoCloseable {
             @Override
             public void onComplete(String speakText, Intent intent, String asrText) {
                 if (!modelSpeechAllowed()) return;
+                if (GatewayTurnOutputSupport.invalidTravel(intent)) {
+                    intent = null;
+                    speakText = GatewayTurnOutputSupport.INVALID_TRAVEL;
+                }
                 if (GatewayNavigationGuards.navigation(intent)) {
                     intent = null;
                     speakText = "当前连接不支持在线导航。";

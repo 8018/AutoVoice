@@ -99,6 +99,7 @@ abstract class NavigationMapCoordinator<T : NavigationMapPort>(
             }
             val previous = sdkPlan
             sdkPlan = request.id to complete
+            if (latest.routeSummaries.isNotEmpty()) update(keepMessage = true)
             previous?.second?.invoke(null)
             if (sdkPlan?.first != request.id) return@onMain
             val plan = requireNotNull(session.snapshot.plan).request
@@ -110,15 +111,14 @@ abstract class NavigationMapCoordinator<T : NavigationMapPort>(
     private fun completeSdkPlan(id: String, routes: List<MapRoute>?) {
         val callback = sdkPlan?.takeIf { it.first == id }?.second ?: return
         sdkPlan = null
+        if (routes != null) update(keepMessage = true)
         callback(routes)
     }
 
     /** A path ID can recur in later plans. Never look up an estimate by ordinal or path alone. */
     fun routeSummary(planId: String, pathId: String): String? {
         if (closed || !main.isMainThread()) return null
-        val plan = session.snapshot.plan?.takeIf { it.request.id == planId } ?: return null
-        val route = plan.routes?.singleOrNull { it.id == pathId } ?: return null
-        return formatRouteSummary(route)
+        return latest.routeSummaries[planId to pathId]
     }
 
     private fun launchSdk(adapter: NavigationMapPort, request: MapStart, authorize: MapAuthorization) {
@@ -269,13 +269,8 @@ abstract class NavigationMapCoordinator<T : NavigationMapPort>(
     private fun invalidatePreview() = edits.invalidatePreview()
     fun previewEdit(expected: String, trip: NavigationTrip, done: (String?) -> Unit) =
         edits.previewEdit(expected, trip, done)
-    fun editVerification(expected: String, trip: NavigationTrip, ticket: InTripEditing.Ticket) =
-        edits.editVerification(expected, trip, ticket)
-    fun commitEdit(expected: String, trip: NavigationTrip, onFailure: () -> Unit = {}) =
-        edits.commitEdit(expected, trip, onFailure)
-    fun prepareEditVerification(expected: String, trip: NavigationTrip, evidence: List<EditEvidence>,
-                           identity: com.autovoice.business.api.TaskKey, ticket: InTripEditing.Ticket, port: EditEvidencePort) =
-        edits.prepareVerification(expected, trip, evidence, identity, ticket, port)
+    fun prepareEditVerification(ticket: InTripEditing.Ticket, port: EditEvidencePort) =
+        edits.prepareVerification(ticket, port)
 
     fun stopTrip(expected: String): String {
         if (closed || externalHandoff.uriOpener == null || activeTrip() != expected) return "导航行程已变更"
@@ -305,7 +300,7 @@ abstract class NavigationMapCoordinator<T : NavigationMapPort>(
         if (search?.operationId != id) return latest.message ?: "沿途搜索已结束"
         if (search.results != null) return latest.message ?: "已取得沿途地点"
         if (!accepted) {
-            session.cancelSearch()
+            session.cancelSearch(search)
             update("暂时无法读取剩余路线")
             return finish(id, FAILED, "暂时无法读取剩余路线")
         }
@@ -316,11 +311,10 @@ abstract class NavigationMapCoordinator<T : NavigationMapPort>(
         return "正在搜索沿途${category.label}"
     }
 
-    fun cancelSearch(): String {
+    fun cancelSearch(shown: MapSearch): String {
         val id = operations.begin(CANCEL_SEARCH)
-        val search = session.snapshot.search
-        if (!session.cancelSearch()) return finish(id, REJECTED, "当前没有沿途搜索")
-        operations.finish(search?.operationId, CANCELLED)
+        if (!session.cancelSearch(shown)) return finish(id, REJECTED, "沿途搜索已变化")
+        operations.finish(shown.operationId, CANCELLED)
         update()
         return finish(id, SUCCEEDED, "已放弃沿途搜索")
     }
@@ -423,6 +417,9 @@ abstract class NavigationMapCoordinator<T : NavigationMapPort>(
             externalTrip = outside?.trip?.let { it.copy(waypoints = it.waypoints.toList()) },
             sdkConfigured = configured, embeddedEnabled = sdkEnabled,
             snapshot = session.snapshot.copy(plan = null),
+            routeSummaries = session.snapshot.plan?.let { plan ->
+                plan.routes?.associate { (plan.request.id to it.id) to formatRouteSummary(it) }
+            }.orEmpty(),
             lastStart = lifecycle.lastStart,
             message = if (keepMessage) latest.message else message, showMap = mapVisible,
             freshProgress = session.freshProgress(),

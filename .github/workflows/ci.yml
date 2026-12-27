@@ -37,7 +37,7 @@ jobs:
           predicate-quantifier: 'every'
           filters: |
             shared_or_ci:
-              - '{shared,tools,.github/workflows}/**'
+              - '{shared/**,tools/**,.github/workflows/**,.github/CODEOWNERS,.githooks/**,AGENTS.md,CLAUDE.md}'
             android:
               - 'AutoVoice/**'
             server:
@@ -201,7 +201,8 @@ jobs:
           - backend: omni
     env:
       AUTOVOICE_SPEECH_BACKEND: ${{ matrix.backend }}
-      RUN_SERVER: ${{ needs.changes.outputs.shared_or_ci == 'true' || needs.changes.outputs.server == 'true' }}
+      # Android replay consumes fresh gateway frames from both server backends.
+      RUN_SERVER: ${{ needs.changes.outputs.shared_or_ci == 'true' || needs.changes.outputs.server == 'true' || needs.changes.outputs.android == 'true' }}
       GRADLE_OPTS: "-Dorg.gradle.jvmargs=-Xmx4096m -XX:MaxMetaspaceSize=1024m -Dfile.encoding=UTF-8"
     defaults:
       run:
@@ -233,12 +234,7 @@ jobs:
         if: env.RUN_SERVER == 'true'
         env:
           NAV_REPLAY_DIR: ${{ runner.temp }}/navigation-replay
-        run: |
-          if [ "${{ matrix.backend }}" = "classic" ]; then
-            ./gradlew verifyServerModuleBoundaries :speech-classic:test :gateway:test :app:test
-          else
-            ./gradlew verifyServerModuleBoundaries test :app:bootJar
-          fi
+        run: ./gradlew verifyServerModuleBoundaries check :app:bootJar :skill-manager:bootJar :tts-server:bootJar --no-build-cache
       - name: Enforce aggregate server line coverage
         if: env.RUN_SERVER == 'true'
         run: node ../shared/verify-jacoco-coverage.mjs 75 .
@@ -410,37 +406,45 @@ jobs:
 
   android-gradle:
     name: Android tests, lint and build
-    needs: [changes, android-test-and-apk, android-lint-and-manifest]
+    # Preserve the existing required status name for dev/main. This aggregate
+    # also rejects missing path flags and unexpected skips of independent jobs.
+    needs: [changes, android-test-and-apk, android-lint-and-manifest, architecture-guard, gateway-protocol-conformance, android-navigation-replay]
     if: always()
     runs-on: ubuntu-latest
     steps:
-      - name: Require both Android jobs to pass or be skipped together
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Exercise candidate guards with protected baseline tests
         env:
-          CHANGES_RESULT: ${{ needs.changes.result }}
-          TEST_RESULT: ${{ needs.android-test-and-apk.result }}
-          LINT_RESULT: ${{ needs.android-lint-and-manifest.result }}
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before || 'origin/dev' }}
         run: |
-          echo "changes: $CHANGES_RESULT"
-          echo "android-test-and-apk: $TEST_RESULT"
-          echo "android-lint-and-manifest: $LINT_RESULT"
-          if [ "$CHANGES_RESULT" != "success" ]; then
-            echo "::error::Changed-path detection did not succeed"
-            exit 1
-          fi
-          if [ "$TEST_RESULT" = "success" ] && [ "$LINT_RESULT" = "success" ]; then
-            exit 0
-          fi
-          if [ "$TEST_RESULT" = "skipped" ] && [ "$LINT_RESULT" = "skipped" ]; then
-            echo "Skipped: no relevant files changed"
-            exit 0
-          fi
-          echo "::error::Android tests, lint and build failed or were only partially run"
-          exit 1
+          set -euo pipefail
+          base=$(git rev-parse --verify --end-of-options "$BASE^{commit}")
+          case "$base" in
+            d77e5c5c35bc4c2e51a294874acd61320ab2865c|691b00a16a78f2d0b7c1b6c44288aeb39274bd99|87987096efa6db62af672a649bbbfb5968e50c0b)
+              # Bootstrap only the two protected branches which predate the runner.
+              echo "e93f8bf74b291b855bb65abaf31cb44e27de2263eac26564240a2ad81a3d4844  tools/guard-baseline.py" | sha256sum -c -
+              cp tools/guard-baseline.py "$RUNNER_TEMP/guard-baseline.py"
+              ;;
+            *) git show "$base:tools/guard-baseline.py" > "$RUNNER_TEMP/guard-baseline.py" ;;
+          esac
+          python3 -I -B "$RUNNER_TEMP/guard-baseline.py" "$base"
+      - name: Enforce Android and architecture merge checks
+        env:
+          CI_JOB_RESULTS: ${{ toJSON(needs) }}
+        run: |
+          node --test tools/ci-architecture-gate.test.mjs
+          node tools/ci-architecture-gate.mjs
 
   android-navigation-replay:
     name: Android navigation replay (82 variants)
     needs: [changes, server-gradle]
-    if: needs.changes.outputs.shared_or_ci == 'true' || needs.changes.outputs.server == 'true'
+    if: needs.changes.outputs.shared_or_ci == 'true' || needs.changes.outputs.server == 'true' || needs.changes.outputs.android == 'true'
     runs-on: ubuntu-latest
     env:
       AUTOVOICE_APP_ENV: ${{ (github.ref_name == 'dev' || github.base_ref == 'dev') && 'dev' || 'prod' }}
@@ -471,20 +475,15 @@ jobs:
           if [ ! -d "$ANDROID_HOME/platforms/android-34" ] || [ ! -d "$ANDROID_HOME/build-tools/34.0.0" ]; then
             sdkmanager "platforms;android-34" "build-tools;34.0.0"
           fi
-      - name: Replay both backends through Android
-        working-directory: AutoVoice
-        run: |
-          ./gradlew :app:testIflytekDebugUnitTest --tests '*NavigationWireReplayTest' --rerun \
-            -PuseIflytekStub=true
-      - name: Verify every frozen variant against its gateway and device evidence
-        run: node shared/verify-navigation-replay.mjs "$NAV_REPLAY_DIR"
+      - name: Verify both backends independently for every Android variant
+        run: node tools/run-navigation-replay.mjs "$RUNNER_TEMP/verified-navigation"
       - name: Archive verified synthetic replay records
         uses: actions/upload-artifact@v4
         with:
           name: navigation-evidence-${{ github.sha }}
           if-no-files-found: error
           retention-days: 7
-          path: ${{ env.NAV_REPLAY_DIR }}/
+          path: ${{ runner.temp }}/verified-navigation/
 
   web:
     name: ${{ matrix.name }} lint, test, coverage and build
@@ -540,7 +539,7 @@ jobs:
   gateway-protocol-conformance:
     name: Gateway protocol conformance (real handler harness)
     needs: changes
-    if: needs.changes.outputs.shared_or_ci == 'true' || needs.changes.outputs.server == 'true'
+    if: needs.changes.outputs.shared_or_ci == 'true' || needs.changes.outputs.server == 'true' || needs.changes.outputs.android == 'true'
     runs-on: ubuntu-latest
     env:
       GRADLE_OPTS: "-Dorg.gradle.jvmargs=-Xmx4096m -XX:MaxMetaspaceSize=1024m -Dfile.encoding=UTF-8"

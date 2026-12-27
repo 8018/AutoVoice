@@ -13,7 +13,7 @@ class NavigationDraftSwitchTest {
     private val original = NavigationTrip(NavigationTarget("家", 30.0, 110.0),
         listOf(NavigationTarget("学校", 31.0, 111.0), NavigationTarget("超市", 32.0, 112.0)))
     private val edit = InTripEditing({ active }, { original }, { panel = it },
-        { _, _, done -> done("路线已更新") }, { _, _, _, _, _ -> error("意外改线") }, now = { time })
+        { _, _, done -> done("路线已更新") }, { _ -> error("意外改线") }, now = { time })
     private val input = NavigationInputController({ panel = it }, { error("意外启动导航") },
         savedPlace = { Place("company", "公司", Point(33.0, 113.0, Crs.GCJ02), savedVersion = "1") },
         activeTrip = { active }, editing = edit, supportsEdit = { true }, now = { time })

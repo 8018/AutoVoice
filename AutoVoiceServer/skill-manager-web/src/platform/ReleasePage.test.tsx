@@ -7,7 +7,10 @@ import ReleasePage from './ReleasePage'
 const controls = vi.hoisted(() => ({ blocker: '' }))
 vi.mock('../RuntimeStatus', () => ({ default: () => null }))
 vi.mock('../platformApi', () => {
-  const row = { seq: 2, releaseId: 'two', status: 'active', targets: [], events: [] }
+  const contentHash = 'a'.repeat(64)
+  const targets = [{ instanceId: 'east', desiredSeq: 2, desiredReleaseId: 'two', desiredHash: contentHash, state: 'active',
+    observedHash: contentHash, observedSeq: 2, ackSeq: 2, ackHash: contentHash, lastObservedAt: 123, buildSha: 'f'.repeat(40) }]
+  const row = { seq: 2, releaseId: 'two', contentHash, status: 'active', targets, events: [] }
   return {
     listReleases: async () => [
       { ...row, liveHealth: { state: controls.blocker ? 'active' : 'partial', feedBlocker: controls.blocker, anomalies: controls.blocker ? [] : ['duplicate_instance:east'], targets: [
@@ -15,7 +18,7 @@ vi.mock('../platformApi', () => {
       ] } },
       { ...row, seq: 1, releaseId: 'one' },
     ],
-    refreshRelease: async () => ({ ...row, liveHealth: { state: 'active', targets: [], anomalies: [] } }),
+    refreshRelease: async () => ({ ...row, liveHealth: { state: 'active', targets, anomalies: [] } }),
   }
 })
 

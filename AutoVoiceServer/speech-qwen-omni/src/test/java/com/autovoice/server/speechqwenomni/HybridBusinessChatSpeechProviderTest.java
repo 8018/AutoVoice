@@ -32,6 +32,38 @@ class HybridBusinessChatSpeechProviderTest {
 
     private static final SessionContext CTX = new SessionContext("s1", "zh-CN", Map.of());
 
+    @Test void injectedBusinessPortReceivesOriginalTurnAndScopedLifecycle() throws Exception {
+        var events = new java.util.concurrent.CopyOnWriteArrayList<String>();
+        var pending = new CompletableFuture<OnlineSpeechResult>();
+        var business = new BusinessSpeechDelegate() {
+            @Override public CompletableFuture<OnlineSpeechResult> completeBusinessText(
+                    String text, SessionContext context, String id, String asrText, OnlineAudioSink sink) {
+                org.junit.jupiter.api.Assertions.assertSame(CTX, context);
+                org.junit.jupiter.api.Assertions.assertSame(OnlineAudioSink.NOOP, sink);
+                events.add(id + "/" + text + "/" + asrText);
+                return id.equals("pending") ? pending :
+                        CompletableFuture.completedFuture(new OnlineSpeechResult(Reply.ofText(text), asrText));
+            }
+            @Override public void admitTravel(SessionContext context, String id) {
+                org.junit.jupiter.api.Assertions.assertSame(CTX, context);
+                events.add("admit/" + id);
+            }
+            @Override public void cancel(SessionContext context, String id) {
+                org.junit.jupiter.api.Assertions.assertSame(CTX, context);
+                events.add("cancel/" + id);
+            }
+        };
+        try (var hybrid = new HybridBusinessChatSpeechProvider((pcm, ctx) -> "语音", business, unusedChat())) {
+            hybrid.processText("文本", CTX, "text").join();
+            turn(hybrid, "batch");
+            hybrid.admitTravel(CTX, "text");
+            hybrid.cancel(CTX, "batch");
+            hybrid.processText("等待", CTX, "pending");
+        }
+        assertTrue(pending.isCancelled());
+        assertEquals(List.of("text/文本/", "batch/语音/语音", "admit/text", "cancel/batch", "pending/等待/"), events);
+    }
+
     @Test void businessTextAndFallbackAudioKeepOnlyTheirOwnFrozenTurn() throws Exception {
         var seen = new java.util.concurrent.CopyOnWriteArrayList<String>();
         var chat = new OnlineSpeechProvider() {
@@ -41,7 +73,7 @@ class HybridBusinessChatSpeechProviderTest {
                 return CompletableFuture.completedFuture(new OnlineSpeechResult(Reply.ofText("收到"), ""));
             }
         };
-        try (var hybrid = new HybridBusinessChatSpeechProvider((pcm, ctx) -> "业务", (text, ctx) -> {
+        try (var hybrid = HybridFixture.create((pcm, ctx) -> "业务", (text, ctx) -> {
             seen.add("text-" + BusinessTurn.from(ctx).turnId());
             return CompletableFuture.completedFuture(Reply.ofText("收到"));
         }, chat)) {
@@ -66,8 +98,8 @@ class HybridBusinessChatSpeechProviderTest {
                 return CompletableFuture.completedFuture(new OnlineSpeechResult(Reply.ofText("聊天"), ""));
             }
         };
-        try (var provider = new HybridBusinessChatSpeechProvider((pcm, context) -> HybridBusinessChatSpeechProvider.ENTER_CHAT_PHRASE,
-                (text, context) -> CompletableFuture.completedFuture(Reply.ofText("业务")), chat, null, com.autovoice.server.businesscatalog.TravelGuideProvider.NONE,
+        try (var provider = HybridFixture.create((pcm, context) -> HybridBusinessChatSpeechProvider.ENTER_CHAT_PHRASE,
+                (text, context) -> CompletableFuture.completedFuture(Reply.ofText("业务")), chat,
                 (ignored, gate) -> pending)) {
             provider.processText(HybridBusinessChatSpeechProvider.ENTER_CHAT_PHRASE, CTX, "enter").join();
             var result = provider.process(new byte[]{1}, CTX, "chat");
@@ -79,61 +111,12 @@ class HybridBusinessChatSpeechProviderTest {
             org.junit.jupiter.api.Assertions.assertSame(enriched, observed.get());
         }
         var cancelled = new CompletableFuture<SessionContext>();
-        try (var provider = new HybridBusinessChatSpeechProvider((pcm, context) -> "unused",
-                (text, context) -> CompletableFuture.completedFuture(Reply.ofText("业务")), chat, null, com.autovoice.server.businesscatalog.TravelGuideProvider.NONE,
+        try (var provider = HybridFixture.create((pcm, context) -> "unused",
+                (text, context) -> CompletableFuture.completedFuture(Reply.ofText("业务")), chat,
                 (ignored, gate) -> cancelled)) {
             provider.processText(HybridBusinessChatSpeechProvider.ENTER_CHAT_PHRASE, CTX, "enter").join();
             provider.process(new byte[]{1}, CTX, "cancel-chat").cancel(true);
             assertTrue(cancelled.isCancelled());
-        }
-    }
-
-    @Test void allBusinessEntriesEnrichBeforeContinuationModelAndSecondaryPlanner() throws Exception {
-        long now = System.currentTimeMillis();
-        var location = com.autovoice.server.businesscatalog.context.RequestLocation.parse(Map.of("version", 1,
-                "latitude", 39.9, "longitude", 116.4, "coordinateSystem", "WGS84",
-                "capturedAtEpochMs", now - 1_000, "ageMs", 1_000,
-                "accuracyMeters", 25, "source", "live"), now);
-        var original = com.autovoice.server.businesscatalog.context.RequestLocation.attach(CTX, location);
-        var enriched = com.autovoice.server.businesscatalog.context.RequestLocation.attach(CTX, location.enriched(39.901, 116.405, "北京市"));
-        var contexts = new java.util.concurrent.CopyOnWriteArrayList<SessionContext>();
-        var pending = new java.util.concurrent.CopyOnWriteArrayList<CompletableFuture<SessionContext>>();
-        var travel = new com.autovoice.server.businesscatalog.TravelGuideProvider() {
-            @Override public Reply prepare(Reply reply, String text, SessionContext context, String uid, OnlineAudioSink sink) {
-                contexts.add(context);
-                return reply;
-            }
-        };
-        StreamingAsrProvider asr = (context, sink) -> new StreamingAsrSession() {
-            @Override public void append(byte[] pcm) { }
-            @Override public CompletableFuture<String> finish() { return CompletableFuture.completedFuture("找博物馆"); }
-            @Override public void cancel() { }
-        };
-        try (var provider = new HybridBusinessChatSpeechProvider(asr, (text, context) -> {
-            contexts.add(context);
-            return CompletableFuture.completedFuture(Reply.ofText("候选"));
-        }, unusedChat(), null, travel, (context, gate) -> {
-            org.junit.jupiter.api.Assertions.assertSame(original, context);
-            var future = new CompletableFuture<SessionContext>();
-            pending.add(future);
-            return future;
-        })) {
-            for (int entry = 0; entry < 3; entry++) {
-                var result = switch (entry) {
-                    case 0 -> provider.processText("找博物馆", original, "text");
-                    case 1 -> provider.process(new byte[]{1}, original, "batch");
-                    default -> provider.openStream(original, "stream", OnlineAudioSink.NOOP, OnlineAsrSink.NOOP).finish();
-                };
-                long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(2);
-                while (pending.size() <= entry && System.nanoTime() < deadline) Thread.sleep(5);
-                assertEquals(entry + 1, pending.size());
-                assertFalse(result.isDone());
-                assertEquals(entry * 2, contexts.size());
-                pending.get(entry).complete(enriched);
-                result.get(2, TimeUnit.SECONDS);
-            }
-            assertEquals(6, contexts.size());
-            contexts.forEach(context -> org.junit.jupiter.api.Assertions.assertSame(enriched, context));
         }
     }
 
@@ -142,7 +125,7 @@ class HybridBusinessChatSpeechProviderTest {
         AtomicInteger asrCalls = new AtomicInteger();
         AtomicInteger llmCalls = new AtomicInteger();
         AtomicInteger chatCalls = new AtomicInteger();
-        HybridBusinessChatSpeechProvider provider = new HybridBusinessChatSpeechProvider(
+        HybridBusinessChatSpeechProvider provider = HybridFixture.create(
                 (pcm, ctx) -> {
                     asrCalls.incrementAndGet();
                     throw new AssertionError("text input must not invoke ASR");
@@ -176,7 +159,7 @@ class HybridBusinessChatSpeechProviderTest {
     @Test
     void explicitTextCannotBypassTheLockedRealtimeChatDomain() throws Exception {
         AtomicInteger llmCalls = new AtomicInteger();
-        HybridBusinessChatSpeechProvider provider = new HybridBusinessChatSpeechProvider(
+        HybridBusinessChatSpeechProvider provider = HybridFixture.create(
                 (pcm, ctx) -> "unused",
                 (text, ctx) -> {
                     llmCalls.incrementAndGet();
@@ -201,7 +184,7 @@ class HybridBusinessChatSpeechProviderTest {
                 return super.cancel(mayInterruptIfRunning);
             }
         };
-        HybridBusinessChatSpeechProvider provider = new HybridBusinessChatSpeechProvider(
+        HybridBusinessChatSpeechProvider provider = HybridFixture.create(
                 (pcm, ctx) -> "unused", (text, ctx) -> pending,
                 unusedChat());
 
@@ -283,7 +266,7 @@ class HybridBusinessChatSpeechProviderTest {
             }
             @Override public String id() { return "unused"; }
         };
-        HybridBusinessChatSpeechProvider provider = new HybridBusinessChatSpeechProvider(
+        HybridBusinessChatSpeechProvider provider = HybridFixture.create(
                 asr, (text, ctx) -> CompletableFuture.completedFuture(Reply.ofText("unused")),
                 unusedChat);
 
@@ -305,7 +288,7 @@ class HybridBusinessChatSpeechProviderTest {
                     }
                     @Override public void onResult(String text, boolean isFinal) { }
                 };
-        HybridBusinessChatSpeechProvider provider = new HybridBusinessChatSpeechProvider(
+        HybridBusinessChatSpeechProvider provider = HybridFixture.create(
                 (pcm, ctx) -> "hello",
                 (text, ctx) -> CompletableFuture.completedFuture(Reply.ofText(text)),
                 unusedChat());
@@ -332,7 +315,7 @@ class HybridBusinessChatSpeechProviderTest {
             @Override public String id() { return "chat"; }
             @Override public void close() { closes.incrementAndGet(); }
         }
-        HybridBusinessChatSpeechProvider provider = new HybridBusinessChatSpeechProvider(
+        HybridBusinessChatSpeechProvider provider = HybridFixture.create(
                 (pcm, ctx) -> "hello", (text, ctx) -> CompletableFuture.completedFuture(Reply.ofText(text)),
                 new CloseableChat());
 
@@ -347,7 +330,7 @@ class HybridBusinessChatSpeechProviderTest {
 
     @Test
     void chatSessionCapacityEvictsOnlyOldestSession() throws Exception {
-        HybridBusinessChatSpeechProvider provider = new HybridBusinessChatSpeechProvider(
+        HybridBusinessChatSpeechProvider provider = HybridFixture.create(
                 (pcm, ctx) -> HybridBusinessChatSpeechProvider.ENTER_CHAT_PHRASE,
                 (text, ctx) -> CompletableFuture.completedFuture(Reply.ofText(text)),
                 new OnlineSpeechProvider() {
@@ -411,6 +394,51 @@ class HybridBusinessChatSpeechProviderTest {
             }
             @Override public String id() { return "chat"; }
         };
-        return new HybridBusinessChatSpeechProvider(asr, llm, chat);
+        return HybridFixture.create(asr, llm, chat);
+    }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(strings = {"beforeFinish", "close", "scoped", "stream", "result", "otherTurn"})
+    void streamingFinalRespectsOperationLifetime(String cancellation) {
+        var transcription = new CompletableFuture<String>();
+        var calls = new AtomicInteger();
+        var cancels = new AtomicInteger();
+        StreamingAsrProvider asr = new StreamingAsrProvider() {
+            @Override public StreamingAsrSession start(SessionContext context, OnlineAsrSink sink) {
+                return new StreamingAsrSession() {
+                    @Override public void append(byte[] pcm16k) { }
+                    @Override public CompletableFuture<String> finish() { return transcription; }
+                    @Override public void cancel() { cancels.incrementAndGet(); }
+                };
+            }
+            @Override public long finishTimeoutMs() { return 10000; }
+        };
+        var hybrid = HybridFixture.create(asr, (text, ctx) -> {
+            calls.incrementAndGet();
+            return CompletableFuture.completedFuture(Reply.ofText("ok"));
+        }, unusedChat());
+        var stream = hybrid.openStream(CTX, "u-c", OnlineAudioSink.NOOP, OnlineAsrSink.NOOP);
+        try (hybrid) {
+            if (cancellation.equals("beforeFinish")) hybrid.close();
+            var result = stream.finish();
+            switch (cancellation) {
+                case "close" -> hybrid.close();
+                case "scoped" -> hybrid.cancel(CTX, "u-c");
+                case "stream" -> stream.cancel();
+                case "result" -> result.cancel(true);
+                case "otherTurn" -> hybrid.cancel(CTX, "other");
+            }
+            transcription.complete("导航去机场");
+            if (cancellation.equals("otherTurn")) {
+                result.orTimeout(3, TimeUnit.SECONDS).join();
+                assertEquals(1, calls.get());
+                assertEquals(0, cancels.get());
+            } else {
+                stream.cancel();
+                assertTrue(result.isCancelled());
+                assertEquals(0, calls.get());
+                assertEquals(1, cancels.get());
+            }
+        }
     }
 }

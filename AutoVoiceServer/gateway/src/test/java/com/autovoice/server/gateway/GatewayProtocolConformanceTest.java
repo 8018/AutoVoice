@@ -1,6 +1,7 @@
 package com.autovoice.server.gateway;
 
 import com.autovoice.server.contracts.Intent;
+import com.autovoice.server.contracts.SlotValue;
 import com.autovoice.server.contracts.dialogue.LlmProvider;
 import com.autovoice.server.businesscatalog.NavigationTurns;
 import com.autovoice.server.businesscatalog.NewsSlot;
@@ -178,6 +179,18 @@ class GatewayProtocolConformanceTest {
     }
 
     private void recordTravelStart() throws Exception {
+        travelTurn(Map.of("city", SlotValue.stringValue("杭州"), "days", SlotValue.number(2)), true);
+    }
+
+    @Test void invalidTravelNeverIssuesAnActionOrDocumentPermit() throws Exception {
+        var city = SlotValue.stringValue("杭州");
+        travelTurn(Map.of("city", city), false);
+        for (var days : List.of(SlotValue.number(1.5), SlotValue.number(4), SlotValue.stringValue("2"))) {
+            travelTurn(Map.of("city", city, "days", days), false);
+        }
+    }
+
+    private void travelTurn(Map<String, SlotValue> slots, boolean valid) throws Exception {
         AtomicReference<OnlineAudioSink> documentSink = new AtomicReference<>();
         AtomicInteger admitted = new AtomicInteger();
         OnlineSpeechProvider provider = new OnlineSpeechProvider() {
@@ -195,7 +208,7 @@ class GatewayProtocolConformanceTest {
                     @Override public void append(byte[] pcm) { }
 
                     @Override public CompletableFuture<OnlineSpeechResult> finish() {
-                        Intent intent = Intent.of("1.0", "travel", "plan_guide", Map.of(), 1.0,
+                        Intent intent = Intent.of("1.0", "travel", "plan_guide", slots, 1.0,
                                 "llm.plan_travel", null);
                         return CompletableFuture.completedFuture(new OnlineSpeechResult(
                                 Reply.ofAction(intent, "Generating your travel guide"), "plan a trip"));
@@ -220,9 +233,18 @@ class GatewayProtocolConformanceTest {
             handler.handleMessage(s, new TextMessage(audioStart(sid, "seg-travel-1", "utt-travel-1")));
             handler.handleMessage(s, new BinaryMessage(new byte[]{5}));
             handler.handleMessage(s, new TextMessage(audioEnd(sid)));
-            awaitReplyFor(s, "seg-travel-1");
+            var reply = awaitReplyFor(s, "seg-travel-1");
+            assertTrue(admitted.get() == 0, "travel generation must wait for travel_start");
             handler.handleMessage(s, new TextMessage(frame("travel_start",
                     Map.of("segmentId", "seg-travel-1", "utteranceId", "utt-travel-1"))));
+            if (!valid) {
+                assertTrue(reply.at("/payload/intent").isMissingNode());
+                assertTrue(reply.at("/payload/actionId").isMissingNode());
+                assertTrue("text".equals(reply.at("/payload/kind").asText()));
+                assertTrue(admitted.get() == 0, "invalid travel must not be admitted");
+                assertTrue(firstType(s, "document_stream") == null);
+                return;
+            }
             awaitFrame(s, "travel document complete",
                     f -> "document_stream".equals(f.path("type").asText())
                             && "complete".equals(f.at("/payload/operation").asText()));

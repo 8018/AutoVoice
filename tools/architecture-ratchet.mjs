@@ -22,25 +22,102 @@ function validate(size, freeze) {
   }
 }
 
+const projectKeys = { android: "allowedCompileProjects", server: "allowedProjects" };
+const optionalAllow = ["allowedExternalModules", "allowedExternalGroups"];
+const switches = ["pureJdk", "rejectLocalLibraries"];
+
+function validateGraph(graph) {
+  const table = obj => obj && typeof obj === "object" && !Array.isArray(obj) &&
+    Object.keys(obj).length > 0 && Object.keys(obj).every(key => key.startsWith(":"));
+  const names = a => Array.isArray(a) && a.every(v => typeof v === "string" && v.trim() !== "");
+  if (graph?.schemaVersion !== "1.0" || !table(graph.sharedConsumers)) throw new Error("invalid module graph");
+  for (const [platform, projects] of Object.entries(projectKeys)) {
+    const modules = graph[platform]?.modules;
+    if (!table(modules)) throw new Error("invalid " + platform + " module table");
+    for (const [id, spec] of Object.entries(modules)) {
+      if (!names(spec?.[projects]) ||
+          [...optionalAllow, "directConsumers", "forbiddenGroups"].some(k => Object.hasOwn(spec, k) && !names(spec[k])) ||
+          switches.some(k => Object.hasOwn(spec, k) && typeof spec[k] !== "boolean")) {
+        throw new Error("invalid module policy for " + platform + id);
+      }
+    }
+    for (const [id, consumers] of Object.entries(graph.sharedConsumers)) {
+      if (!names(consumers?.[platform])) throw new Error("invalid shared consumers for " + platform + id);
+    }
+  }
+}
+
+function compareModuleGraph(base, current, fail) {
+  const violations = [];
+  function rejectAdditions(label, before, after) {
+    const allowed = new Set(before);
+    for (const value of after) if (!allowed.has(value)) violations.push(label + " " + value);
+  }
+  for (const [platform, projects] of Object.entries(projectKeys)) {
+    const modules = current[platform].modules;
+    const checkRefs = (label, refs) => {
+      for (const ref of refs) if (!Object.hasOwn(modules, ref)) violations.push(label + " missing module " + ref);
+    };
+    for (const [id, next] of Object.entries(modules)) {
+      const label = platform + id;
+      const prior = base[platform].modules[id];
+      if (!prior) {
+        violations.push("new module " + label);
+        continue;
+      }
+      checkRefs(label, [...next[projects], ...(next.directConsumers ?? [])]);
+      // S17 takes export grants from this list (none when absent), while removing
+      // an existing list would also remove S26's declaration constraint.
+      rejectAdditions(label + " added directConsumers", prior.directConsumers ?? [], next.directConsumers ?? []);
+      if (Object.hasOwn(prior, "directConsumers") && !Object.hasOwn(next, "directConsumers")) {
+        violations.push(label + " removed directConsumers");
+      }
+      for (const key of [projects, ...optionalAllow]) {
+        // An absent optional allowlist is unrestricted. Removing it opens the boundary.
+        if (!Object.hasOwn(prior, key)) continue;
+        if (!Object.hasOwn(next, key)) violations.push(label + " removed " + key);
+        else rejectAdditions(label + " added " + key, prior[key], next[key]);
+      }
+      rejectAdditions(label + " removed forbiddenGroups", next.forbiddenGroups ?? [], prior.forbiddenGroups ?? []);
+      for (const key of switches) {
+        if (prior[key] && !next[key]) violations.push(label + " disabled " + key);
+      }
+    }
+    for (const [id, consumers] of Object.entries(current.sharedConsumers)) {
+      const prior = base.sharedConsumers[id];
+      checkRefs("shared" + id, consumers[platform]);
+      if (!prior) violations.push("new shared module " + id);
+      else rejectAdditions("shared" + id + " added " + platform + " consumer", prior[platform], consumers[platform]);
+    }
+  }
+  if (violations.length) {
+    fail("ARCH-GUARD-R15", [...new Set(violations)].join("; "),
+      "Keep module permissions within the target branch policy. Use existing ports or review the architecture change separately.");
+  }
+}
+
 export function checkOneWayRatchet(root, baseRef, fail, env = process.env) {
-  let baseSize, baseFreeze, currSize, currFreeze;
+  let baseSize, baseFreeze, baseGraph, currSize, currFreeze, currGraph;
   try {
     const git = (...args) => execFileSync("git", args, {
       cwd: root, env, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"],
     }).trim();
     // Resolve once. A moving branch cannot supply a different baseline for each file.
     const commit = git("rev-parse", "--verify", "--end-of-options", `${baseRef}^{commit}`);
-    const files = ["size-ratchet", "contracts-freeze"].map(name => `shared/architecture/${name}.json`);
-    [baseSize, baseFreeze] = files.map(file => JSON.parse(git("show", `${commit}:${file}`)));
-    [currSize, currFreeze] = files.map(file => JSON.parse(fs.readFileSync(path.join(root, file), "utf8")));
+    const files = ["size-ratchet", "contracts-freeze", "module-graph"].map(name => `shared/architecture/${name}.json`);
+    [baseSize, baseFreeze, baseGraph] = files.map(file => JSON.parse(git("show", `${commit}:${file}`)));
+    [currSize, currFreeze, currGraph] = files.map(file => JSON.parse(fs.readFileSync(path.join(root, file), "utf8")));
     validate(baseSize, baseFreeze);
     validate(currSize, currFreeze);
+    validateGraph(baseGraph);
+    validateGraph(currGraph);
   } catch (error) {
     fail("ARCH-GUARD-R09", `Cannot compare architecture policy with ${baseRef}: ${error.message}`,
-      "Fetch the target branch and supply a readable baseline commit with both valid architecture policies.");
+      "Fetch the target branch and supply a readable baseline commit with all three valid architecture policies.");
     return;
   }
 
+  compareModuleGraph(baseGraph, currGraph, fail);
   if (currSize.defaultMaxLines > baseSize.defaultMaxLines) {
     fail(
       "ARCH-GUARD-R10",

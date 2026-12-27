@@ -1,6 +1,13 @@
 // Inspect the evaluated resource roots, including Android variants, tests and lazy providers.
+// AGP keeps local merge inputs separate from AARs, project dependencies and SDK files.
+// Read those local collections directly, including additions made after source set evaluation.
+def androidMerge = { task ->
+    task.name ==~ /(?:merge|package).+(?:Assets|Resources|JavaResource)/ &&
+        (task.hasProperty('sourceFolderInputs') || task.hasProperty('resourcesComputer') ||
+            task.hasProperty('projectJavaRes'))
+}
 def resourceTask = { task ->
-    task instanceof ProcessResources || (task.name.startsWith('process') && task.name.endsWith('JavaRes'))
+    task instanceof ProcessResources || androidMerge(task) || (task.name.startsWith('process') && task.name.endsWith('JavaRes'))
 }
 def inspectResources = { p, processing = null ->
     def base = p.projectDir.canonicalFile.toPath()
@@ -13,7 +20,43 @@ def inspectResources = { p, processing = null ->
     }
     def roots = [] as Set
     ['android', 'java', 'kotlin'].each { plugin ->
-        p.extensions.findByName(plugin)?.sourceSets?.each { source -> roots.addAll(source.resources.srcDirs) }
+        p.extensions.findByName(plugin)?.sourceSets?.each { source ->
+            roots.addAll(source.resources.srcDirs)
+            if (plugin == 'android') {
+                roots.addAll(source.assets.srcDirs)
+                roots.addAll(source.res.srcDirs)
+            }
+        }
+    }
+    // Match AGP intermediates by producer and variant, never by a blanket build/ exception.
+    def intermediate = { File dir, String expected ->
+        if (dir == null) return
+        def output = base.resolve("build/intermediates/$expected")
+        if (dir.canonicalFile.toPath() != output) roots.add(dir)
+        else p.fileTree(dir).each { if (!it.canonicalFile.toPath().startsWith(output)) verify(it) }
+    }
+    def merges = processing ? [processing].findAll(androidMerge) : p.tasks.matching(androidMerge)
+    merges.each { task ->
+        def variant = task.variantName
+        def suffix = variant.capitalize()
+        if (task.hasProperty('sourceFolderInputs')) {
+            roots.addAll(task.sourceFolderInputs.files)
+            // AGP 8.5 uses these sets during a full merge and sourceFolderInputs for changes.
+            task.'assetSets$gradle_core'.get().each { roots.addAll(it.get().sourceFiles) }
+            intermediate(task.shadersOutputDir.orNull?.asFile, "shader_assets/$variant/compile${suffix}Shaders/out")
+            intermediate(task.mlModelsOutputDir.orNull?.asFile, "ml_models/$variant/merge${suffix}MlModels/out")
+        } else if (task.hasProperty('resourcesComputer')) {
+            def local = task.resourcesComputer
+            local.resources.get().values().each { roots.addAll(it.sourceDirectories.files) }
+            roots.addAll(local.generatedResOutputDir.files)
+            roots.addAll(local.extraGeneratedResFolders.files)
+            roots.addAll(local.microApkResDirectory.files)
+        } else {
+            // The Java resource merger consumes process<Variant>JavaRes output directly.
+            task.projectJavaRes.files.each { file ->
+                intermediate(file, "java_res/$variant/process${suffix}JavaRes/out")
+            }
+        }
     }
     roots.each { root ->
         verify(root)
@@ -21,6 +64,7 @@ def inspectResources = { p, processing = null ->
     }
     // Catch task-level from(...) and symlinks below an otherwise owned root.
     (processing ? [processing] : p.tasks.withType(ProcessResources)).each { task ->
+        if (androidMerge(task)) return
         task.source.each { File file ->
             // AGP merges local Kotlin compiler metadata, including a separate Release descriptor.
             // Only processing inputs get this treatment. Source roots must always be owned.
@@ -37,6 +81,14 @@ def inspectResources = { p, processing = null ->
 
 allprojects { p ->
     p.tasks.matching(resourceTask).configureEach { task ->
+        if (androidMerge(task)) {
+            // AGP can add variant asset sets without changing sourceFolderInputs.
+            // Validate before Gradle reuses outputs, then recheck late changes at execution.
+            task.outputs.upToDateWhen {
+                inspectResources(p, task)
+                true
+            }
+        }
         task.doFirst { inspectResources(p, task) }
     }
 }

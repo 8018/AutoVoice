@@ -415,6 +415,33 @@ class DeepSeekLlmProviderTest {
         assertEquals("plan_travel", tools.get(2).path("function").path("name").asText());
     }
 
+    private void enqueueTravel(String days) throws Exception {
+        String args = "{\"city\":\"北京\"" + (days == null ? "" : ",\"days\":" + days) + "}";
+        var call = Map.of("id", "travel-1", "type", "function",
+                "function", Map.of("name", "plan_travel", "arguments", args));
+        var message = Map.of("role", "assistant", "tool_calls", List.of(call));
+        server.enqueue(new MockResponse().setBody(mapper.writeValueAsString(
+                Map.of("choices", List.of(Map.of("message", message))))));
+    }
+
+    @Test void invalidTravelDaysNeverCreateAction() throws Exception {
+        for (String days : new String[]{"1.9", "\"abc\"", "\"2\"", null, "null", "0", "4", "4294967297",
+                "123456789012345678901234567890", "true", "[]", "{}", "2.0000000000000000001"}) {
+            enqueueTravel(days);
+            var error = assertThrows(java.util.concurrent.ExecutionException.class,
+                    () -> provider.chat("北京攻略", ctx("s-travel")).get(5, TimeUnit.SECONDS), days);
+            assertEquals("deepseek invalid_tool", error.getCause().getMessage());
+        }
+    }
+
+    @Test void integralTravelDaysRoundTrip() throws Exception {
+        for (String days : List.of("1", "2", "2.0", "3")) {
+            enqueueTravel(days);
+            var reply = provider.chat("北京攻略", ctx("s-travel")).get(5, TimeUnit.SECONDS);
+            assertEquals(Double.valueOf(days), reply.intent().slots().get("days").value());
+        }
+    }
+
     @Test
     void chatRecognizesTravelBusinessBeforeGuideGeneration() throws Exception {
         server.enqueue(new MockResponse().setResponseCode(200).setBody(

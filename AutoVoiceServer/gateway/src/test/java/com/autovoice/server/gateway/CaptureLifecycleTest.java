@@ -13,6 +13,7 @@ import com.autovoice.server.contracts.*;
 import com.autovoice.server.nlu.NluService;
 import com.autovoice.server.session.SessionRegistry;
 import com.autovoice.server.speechclassic.ClassicOnlineSpeechProvider;
+import com.autovoice.server.speechqwenomni.BusinessSpeechDelegate;
 import com.autovoice.server.speechqwenomni.HybridBusinessChatSpeechProvider;
 import org.junit.jupiter.api.Test;
 import org.springframework.web.socket.BinaryMessage;
@@ -162,8 +163,9 @@ class CaptureLifecycleTest {
                 public void cancel(SessionContext ctx, String uid) { cancels.incrementAndGet(); }
             };
             var classic = new ClassicOnlineSpeechProvider(asr, model, travel);
-            try (var provider = hybrid ? new HybridBusinessChatSpeechProvider(asr, model,
-                    new ClassicOnlineSpeechProvider(asr, model), null, travel) : null;
+            try (var provider = hybrid ? new HybridBusinessChatSpeechProvider(asr,
+                    BusinessSpeechDelegate.bind(classic, classic::completeBusinessText),
+                    new ClassicOnlineSpeechProvider(asr, model)) : null;
                  var h = handler(hybrid ? provider : classic, 5000)) {
                 var old = open(h);
                 var sid = init(h, old, true);
@@ -306,8 +308,9 @@ class CaptureLifecycleTest {
                 public void cancel(SessionContext ctx, String uid) { cancels.add(uid); }
             };
             var classic = new ClassicOnlineSpeechProvider(asr, model, travel);
-            try (var provider = hybrid ? new HybridBusinessChatSpeechProvider(asr, model,
-                    new ClassicOnlineSpeechProvider(asr, model), null, travel) : null;
+            try (var provider = hybrid ? new HybridBusinessChatSpeechProvider(asr,
+                    BusinessSpeechDelegate.bind(classic, classic::completeBusinessText),
+                    new ClassicOnlineSpeechProvider(asr, model)) : null;
                  var h = handler(hybrid ? provider : classic, reason.equals("timeout") ? 300 : 5000)) {
                 var s = open(h);
                 var sid = init(h, s, true);

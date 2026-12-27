@@ -121,14 +121,14 @@ final class SkillConnections {
     // ---------- connections / tools ----------
 
     ConnectionView saveConnection(ConnectionInput input) {
-        return store.legacy().transaction(() -> saveDraft(input, false));
+        return store.legacy().serializedTransaction(() -> saveDraft(input, false));
     }
 
     ConnectionView rotateCredential(String id, ConnectionInput input, String actor, String session) {
         if (input == null || !id.equals(input.id()) || input.authValue() == null || input.authValue().isBlank()
                 || "****".equals(input.authValue()) || input.authHeader() == null || input.authHeader().isBlank())
             throw SkillPlatformRules.bad("需要明确提供新的凭据引用与认证头");
-        return store.legacy().transaction(() -> {
+        return store.legacy().serializedTransaction(() -> {
             var current = store.connection(id);
             if (current == null || !current.revoked()) throw SkillPlatformRules.conflict("仅可替换已撤销凭据");
             var saved = saveDraft(input, true);
@@ -244,7 +244,7 @@ final class SkillConnections {
     }
 
     ConnectionView revokeCredential(String connectionId, String actor, String sessionId) {
-        var result = store.legacy().transaction(() -> {
+        var result = store.legacy().serializedTransaction(() -> {
             var c = store.connection(connectionId);
             if (c == null) throw SkillPlatformRules.notFound("连接不存在");
             if (!c.revoked()) {

@@ -231,7 +231,7 @@ class NavigationMapPortContractTest {
         start()
         val original = state.snapshot.active!!.identity
         state.beginSearch("search")
-        assertTrue(state.cancelSearch())
+        assertTrue(state.cancelSearch(requireNotNull(state.snapshot.search)))
         assertFalse(state.searchResults("search", original, listOf(MapAlongStop(trip.destination))))
         assertEquals(original, state.snapshot.active?.identity)
     }
@@ -284,7 +284,7 @@ class NavigationMapPortContractTest {
         val identity = state.snapshot.active!!.identity
         state.beginSearch("search")
         state.reserveStop("stop")
-        assertTrue(state.cancelSearch())
+        assertTrue(state.cancelSearch(requireNotNull(state.snapshot.search)))
         assertFalse(state.beginPlan(request.copy(id = "another-plan")))
         assertEquals(identity, state.snapshot.active?.identity)
         assertFalse(state.stopped("wrong", identity))

@@ -262,3 +262,12 @@ for (const [domain, helper] of [
     );
   });
 }
+
+test("travel days must retain integer values inside number slots", (t) => {
+  expectDrift(t, ({ edit }) => edit(SOURCES.catalog, (text) => {
+    const catalog = JSON.parse(text);
+    const travel = catalog.operations.find((entry) => entry.operationId === "travel.plan_guide");
+    travel.slotsSchema.properties.days.properties.value.type = "number";
+    return JSON.stringify(catalog);
+  }), /plan_travel days/);
+});

@@ -90,6 +90,14 @@ data class SavedPlacesUiState(
     val readFailed: Boolean = false,
 )
 
+internal fun UiState.routeSummaries(panel: NavigationPanel): Map<String, String> {
+    if (navigationPanel !== panel || panel.step != com.autovoice.navigation.Step.ROUTES) return emptyMap()
+    val plan = panel.target ?: return emptyMap()
+    return buildMap {
+        for ((id, _) in panel.options) embedded.routeSummaries[plan to id]?.let { put(id, it) }
+    }
+}
+
 data class UiState(
     val savedPlaces: SavedPlacesUiState = SavedPlacesUiState(),
     val locationHint: String? = null,
@@ -147,8 +155,6 @@ data class UiState(
     val assemblyReady: Boolean = true,
     val engineReady: Boolean = false,
 )
-
-internal enum class ExternalRouteAction { ADD, DELETE, FORGET }
 
 /** UI projection of the active application session and its engine generation. */
 class MainViewModel internal constructor(
@@ -233,12 +239,9 @@ class MainViewModel internal constructor(
         tripEditing.routeUpdated(snapshot)
     }
 
-    private fun commitEdit(
-        expected: String, route: NavigationTrip, evidence: List<EditEvidence>,
-        identity: com.autovoice.business.api.TaskKey, ticket: InTripEditing.Ticket,
-    ) {
+    private fun commitEdit(ticket: InTripEditing.Ticket) {
         val verify = navigationRuntime.prepareEditVerification(
-            expected, route, evidence, identity, ticket,
+            ticket,
             NavigationEvidenceAdapter { session?.navigationGateway?.navigationQuery(it)?.payload },
         )
         viewModelScope.launch(Dispatchers.Main) { verify()?.let(::showDraftFeedback) }
@@ -288,34 +291,11 @@ class MainViewModel internal constructor(
     }
 
     internal fun editExternalRoute(shown: NavigationRuntimeUi, action: ExternalRouteAction) {
-        val key = shown.externalKey
-        if (key != null && action == ExternalRouteAction.FORGET) {
-            showDraftFeedback(navigationRuntime.forgetExternal(key))
-            return
-        }
-        if (key == null || key != navigationRuntime.externalTripKey()) {
-            showDraftFeedback("行程记录已变化，请重新选择")
-            return
-        }
-        if (navigationInput.current != null) {
-            showDraftFeedback("请先完成或取消当前导航任务")
-            return
-        }
-        val input = tripEditing.capture()
-        if (input.active != key) return showDraftFeedback("行程记录已变化，请重新选择")
-        val command = if (action == ExternalRouteAction.ADD) "添加途经点" else "删除一个途经点"
-        showDraftFeedback(tripEditing.accept(input, command, null))
+        showDraftFeedback(navigationInput.editExternalRoute(shown, action, navigationRuntime::forgetExternal))
     }
 
     internal fun editRoute(shown: NavigationRuntimeUi, alongIndex: Int?) {
-        val snapshot = shown.snapshot
-        val current = uiState.value.embedded.snapshot
-        if (navigationInput.current != null || current.active != snapshot.active || current.stopping != null ||
-            (alongIndex != null && current.search != snapshot.search)) {
-            showDraftFeedback("当前任务或行程已变化，请重新选择")
-            return
-        }
-        showDraftFeedback(tripEditing.fromMap(snapshot, alongIndex))
+        showDraftFeedback(navigationInput.editRoute(shown, uiState.value.embedded, alongIndex))
     }
 
     internal fun navigationDrawn(panel: NavigationPanel) {

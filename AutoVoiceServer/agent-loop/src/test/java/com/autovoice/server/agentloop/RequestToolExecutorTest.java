@@ -16,6 +16,49 @@ class RequestToolExecutorTest {
     private final AgentExecutionRuntime runtime = new AgentExecutionRuntime();
 
     @Test
+    void revokedBatchAdmitsNoLateDuplicateRead() throws Exception {
+        runtime.toolReads().setCorePoolSize(1);
+        runtime.toolReads().setMaximumPoolSize(1);
+        var attempts = new AtomicInteger();
+        var executor = new RequestToolExecutor(AgentToolCall::id,
+                (call, error) -> { throw new AssertionError(error); }, queries(), runtime);
+        var first = new AgentToolCall("first", "maps_geo", "{}");
+        var duplicate = new AgentToolCall("duplicate", "maps_geo", "{}");
+        org.junit.jupiter.api.Assertions.assertThrows(StageGate.Revoked.class,
+                () -> executor.execute(List.of(first, duplicate), null, () -> {
+                    attempts.incrementAndGet();
+                    return false;
+                }));
+        // A single worker reaches this marker only after draining any late duplicates.
+        assertEquals(1, runtime.submitToolRead(attempts::get).get(2, TimeUnit.SECONDS));
+        assertEquals("duplicate", executor.execute(List.of(duplicate)).getFirst().content());
+    }
+
+    @Test
+    void duplicatesShareOneFailureThenRetryInSourceOrder() {
+        runtime.toolReads().setCorePoolSize(1);
+        runtime.toolReads().setMaximumPoolSize(1);
+        var attempts = new AtomicInteger();
+        var executor = new RequestToolExecutor(call -> {
+            if (attempts.incrementAndGet() == 1) throw new IllegalStateException("temporary");
+            return call.id();
+        }, (call, error) -> error.getMessage(), queries(), runtime);
+        var first = new AgentToolCall("first", "maps_geo", "{\"x\":1,\"y\":2}");
+        var other = new AgentToolCall("other", "maps_geo", "{}");
+        var duplicate = new AgentToolCall("duplicate", "maps_geo", "{\"y\":2,\"x\":1}");
+        var batch = List.of(first, other, duplicate);
+        assertEquals(List.of(
+                new AgentToolResult(first, "temporary", false, true),
+                new AgentToolResult(other, "other", false, false),
+                new AgentToolResult(duplicate, "temporary", true, true)), executor.execute(batch));
+        assertEquals(List.of(
+                new AgentToolResult(first, "first", false, false),
+                new AgentToolResult(other, "other", true, false),
+                new AgentToolResult(duplicate, "first", true, false)), executor.execute(batch));
+        assertEquals(3, attempts.get());
+    }
+
+    @Test
     void duplicateReadsPropagateRevocationAndReleaseCacheSlot() {
         var started = new AtomicInteger();
         var executor = new RequestToolExecutor(call -> "value" + started.incrementAndGet(),

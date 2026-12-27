@@ -35,6 +35,7 @@ final class ManagerReadBoundaryTest {
         assertTrue(graph.roots.stream().filter(m -> m.owner.endsWith("/SkillPlatformController")).count() >= 19);
         assertTrue(graph.roots.stream().anyMatch(m -> m.owner.endsWith("/SkillPlatformRuntimeController")));
         graph.check(null);
+        graph.checkCommandProgress();
     }
 
     static final class ReadGraph {
@@ -44,6 +45,8 @@ final class ManagerReadBoundaryTest {
         private final Map<Method, Set<Method>> graph = new HashMap<>();
         private final Set<Method> roots = new HashSet<>();
         private final Set<Method> locking = new HashSet<>();
+        private final Set<Method> commands = new HashSet<>();
+        private static final String POST = Type.getDescriptor(org.springframework.web.bind.annotation.PostMapping.class);
 
         ReadGraph(List<ClassNode> classes) {
             classes.forEach(type -> types.put(type.name, type));
@@ -51,6 +54,11 @@ final class ManagerReadBoundaryTest {
                 for (var method : type.methods) {
                     var origin = new Method(type.name, method.name, method.desc);
                     if (readMapping(method.visibleAnnotations, new HashSet<>())) roots.add(origin);
+                    if (type.name.endsWith("/SkillPlatformReleaseCoordinator")
+                            || type.name.endsWith("/PlatformManifests")
+                            || (method.visibleAnnotations != null && method.visibleAnnotations.stream()
+                                .anyMatch(a -> POST.equals(a.desc)) && type.name.endsWith("SkillPlatformController")))
+                        commands.add(origin);
                     var calls = graph.computeIfAbsent(origin, ignored -> new HashSet<>());
                     if ((method.access & Opcodes.ACC_SYNCHRONIZED) != 0) locking.add(origin);
                     for (var op : method.instructions) {
@@ -64,8 +72,16 @@ final class ManagerReadBoundaryTest {
                                     && Set.of("PRAGMA busy_timeout=5000", "PRAGMA query_only=ON").contains(arg.cst)) continue;
                             calls.add(new Method(call.owner, call.name, call.desc));
                         } else if (op instanceof InvokeDynamicInsnNode lambda) {
-                            for (var argument : lambda.bsmArgs) if (argument instanceof Handle target)
-                                calls.add(new Method(target.getOwner(), target.getName(), target.getDesc()));
+                            for (var argument : lambda.bsmArgs) if (argument instanceof Handle target) {
+                                var callback = new Method(target.getOwner(), target.getName(), target.getDesc());
+                                calls.add(callback);
+                                // javac emits the Supplier immediately before the transaction call.
+                                var next = op.getNext();
+                                while (next != null && next.getOpcode() < 0) next = next.getNext();
+                                if (next instanceof MethodInsnNode entry
+                                        && Set.of("transaction", "withinTransaction", "serializedTransaction")
+                                                .contains(entry.name)) locking.add(callback);
+                            }
                         }
                     }
                 }
@@ -148,6 +164,15 @@ final class ManagerReadBoundaryTest {
             var selected = roots.stream().filter(m -> name == null || m.name.equals(name))
                     .collect(java.util.stream.Collectors.toSet());
             assertReadOnly(graph, selected);
+            checkProgress(selected);
+        }
+
+        void checkCommandProgress() {
+            assertFalse(commands.isEmpty());
+            checkProgress(commands);
+        }
+
+        private void checkProgress(Set<Method> selected) {
             // A helper reachable with and without the lock must be checked in both contexts.
             record Step(Method method, boolean held) {}
             var visited = new HashSet<Step>();
@@ -158,16 +183,20 @@ final class ManagerReadBoundaryTest {
                 if (!visited.add(step)) continue;
                 boolean held = step.held || locking.contains(step.method);
                 for (var target : graph.getOrDefault(step.method, Set.of())) {
-                    if (held && remote(target)) fail("[ARCH-GUARD-S24] " + step.method + " -> " + target
-                            + " Remediation: move gateway polling out of locking read methods, then recheck the snapshot.");
+                    if (held && remote(step.method, target)) fail("[ARCH-GUARD-S24] " + step.method + " -> " + target
+                            + " Remediation: move gateway polling and notifications outside locks and transactions, then recheck the snapshot.");
                     queue.add(new Step(target, held));
                 }
             }
         }
 
-        private static boolean remote(Method method) {
+        private static boolean remote(Method caller, Method method) {
+            // A local stream predicate inside expected() is not a call across the client boundary.
+            // Its body is still traversed under the lock, including HTTP calls and nested helpers.
+            if (caller.owner.equals(method.owner) && method.name.startsWith("lambda$")) return false;
             return (method.owner.endsWith("/RuntimeManifestClient") && !method.name.equals("instanceIds")
                         && !method.name.startsWith("<"))
+                    || method.name.equals("notifySkillChanged")
                     || (method.owner.equals("okhttp3/Call") && Set.of("execute", "enqueue").contains(method.name))
                     || (method.owner.equals("java/net/http/HttpClient") && method.name.startsWith("send"));
         }
@@ -188,6 +217,8 @@ final class ManagerReadBoundaryTest {
                         && !target.name.equals("executeQuery") || target.name.equals("addBatch")))
                         || target.owner.endsWith("/SkillWebhookNotifier")
                         || target.owner.endsWith("/ReleaseProjection")
+                        || target.owner.endsWith("/ReleaseWriter")
+                        || target.name.equals("serializedTransaction")
                         || target.owner.endsWith("/ConnectionPinWriter")
                         || target.name.equals("alignInitialBaselineBuild")) violations.add(path);
                 else queue.add(target);
@@ -223,6 +254,32 @@ final class ManagerReadBoundaryTest {
         for (var method : List.of("block", "synchronizedMethod", "explicit")) {
             var failure = assertThrows(AssertionError.class, () -> graph.check(method));
             assertTrue(failure.getMessage().contains("Call.execute"));
+        }
+    }
+
+    static class LockedSkillPlatformController {
+        okhttp3.Call call;
+        void poll() { try { call.execute(); } catch (java.io.IOException ignored) {} }
+        @org.springframework.web.bind.annotation.PostMapping
+        void refresh() { synchronized (this) { poll(); } }
+    }
+
+    static class TransactionalSkillPlatformController {
+        void serializedTransaction(Runnable body) { body.run(); }
+        void notifySkillChanged() {}
+        @org.springframework.web.bind.annotation.PostMapping
+        void retry() { serializedTransaction(() -> notifySkillChanged()); }
+    }
+
+    @Test void commandsCannotHoldAMonitorOrTransactionOverGatewayCalls() throws Exception {
+        for (var fixture : List.of(LockedSkillPlatformController.class, TransactionalSkillPlatformController.class)) {
+            var type = new ClassNode();
+            try (var in = fixture.getResourceAsStream("/" + Type.getInternalName(fixture) + ".class")) {
+                new ClassReader(in).accept(type, 0);
+            }
+            var graph = new ReadGraph(List.of(type));
+            var failure = assertThrows(AssertionError.class, graph::checkCommandProgress);
+            assertTrue(failure.getMessage().contains("[ARCH-GUARD-S24]"));
         }
     }
 

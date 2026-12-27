@@ -98,10 +98,14 @@ tasks.test {
     useJUnitPlatform()
     // Inspect production bytecode without adding any sibling to the application's classpath.
     rootProject.subprojects.forEach { module ->
-        val classes = module.layout.buildDirectory.dir("classes/java/main")
-        dependsOn("${module.path}:compileJava")
+        val classes = module.tasks.named<JavaCompile>("compileJava").flatMap { it.destinationDirectory }
+        val extra = module.extensions.getByType<SourceSetContainer>()["main"].output.classesDirs - files(classes)
         inputs.dir(classes).withPropertyName("api-${module.name}").withPathSensitivity(PathSensitivity.RELATIVE)
-        systemProperty("server.api.${module.name}", classes.get().asFile.absolutePath)
+        inputs.files(extra).withPropertyName("extra-${module.name}").withPathSensitivity(PathSensitivity.RELATIVE)
+        doFirst {
+            systemProperty("server.api.${module.name}", classes.get().asFile.absolutePath)
+            if (!extra.isEmpty) systemProperty("server.extra.${module.name}", extra.asPath)
+        }
     }
 }
 

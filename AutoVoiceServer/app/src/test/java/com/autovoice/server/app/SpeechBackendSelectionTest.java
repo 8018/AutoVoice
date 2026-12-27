@@ -82,12 +82,17 @@ class SpeechBackendSelectionTest {
 
     @Test
     void selectsOmniBackendWhenConfiguredAtRuntime() {
+        var provider = new java.util.concurrent.atomic.AtomicReference<HybridBusinessChatSpeechProvider>();
+        var session = new SessionContext("s", "zh", java.util.Map.of());
         baseRunner.withPropertyValues("autovoice.speech.backend=omni").run(ctx -> {
             assertTrue(ctx.containsBean("omniBackendConfig"));
             assertFalse(ctx.containsBean("classicRealtimeChat"));
             assertEquals(1, ctx.getBeansOfType(OnlineSpeechProvider.class).size());
-            assertInstanceOf(HybridBusinessChatSpeechProvider.class, ctx.getBean(OnlineSpeechProvider.class));
+            var hybrid = assertInstanceOf(HybridBusinessChatSpeechProvider.class, ctx.getBean(OnlineSpeechProvider.class));
+            provider.set(hybrid);
+            assertEquals("ok", hybrid.processText("查天气", session, "before-close").join().reply().text());
         });
+        assertTrue(provider.get().processText("查天气", session, "after-close").isCompletedExceptionally());
     }
 
     private static final String ENABLED = "autovoice.chat.realtime.enabled=true";

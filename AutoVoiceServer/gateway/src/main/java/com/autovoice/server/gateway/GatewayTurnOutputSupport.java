@@ -1,5 +1,7 @@
 package com.autovoice.server.gateway;
 
+import com.autovoice.server.businesscatalog.TravelPlan;
+import com.autovoice.server.contracts.Intent;
 import com.autovoice.server.contracts.OnlineAsrSink;
 import com.autovoice.server.contracts.dialogue.Reply;
 import com.autovoice.server.contracts.SessionContext;
@@ -16,6 +18,13 @@ import java.util.function.Predicate;
 final class GatewayTurnOutputSupport {
     private GatewayTurnOutputSupport() {}
 
+    static final String INVALID_TRAVEL = "请提供目的地和一至三天的行程天数。";
+
+    static boolean invalidTravel(Intent intent) {
+        return intent != null && "travel".equals(intent.domain()) && "plan_guide".equals(intent.intent())
+                && TravelPlan.fromIntent(intent).isEmpty();
+    }
+
     static SegmentPipeline.SegmentResult sanitizeResult(
             GatewayConnection st,
             GatewayTurnCoordinator.SegmentWork work,
@@ -24,6 +33,10 @@ final class GatewayTurnOutputSupport {
         if (!result.traditionalNlu() && result.audio() == null && !result.streamed() && blockedResult(result, ctx)) {
             st.cancelProvider(st.owners.get(work.ref()));
             result = SegmentPipeline.refusal();
+        }
+        if (invalidTravel(result.intent())) {
+            st.cancelProvider(st.owners.get(work.ref()));
+            return new SegmentPipeline.SegmentResult(INVALID_TRAVEL, INVALID_TRAVEL, null, result.asrText());
         }
         if (GatewayNavigationGuards.navigation(result.intent())
                 || GatewayNavigationGuards.retired(result.dialogue())

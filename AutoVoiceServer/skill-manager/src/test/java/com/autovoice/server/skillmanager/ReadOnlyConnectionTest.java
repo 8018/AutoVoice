@@ -19,7 +19,8 @@ class ReadOnlyConnectionTest {
 
         @GetMapping("/direct") String direct() { return mutate(); }
         @RequestMapping(value = "/indirect", method = RequestMethod.GET)
-        String indirect() { return store.transaction(this::mutate); }
+        String indirect() { return store.serializedTransaction(this::mutate); }
+        @GetMapping("/snapshot") String snapshot() { return store.transaction(this::mutate); }
         @PostMapping("/command") String mutate() {
             store.setSetting("guard", "changed");
             return "changed";
@@ -32,7 +33,7 @@ class ReadOnlyConnectionTest {
         var store = new WebMvcConfig(props).sqliteSkillStore(props);
         store.setSetting("guard", "original");
         var mvc = MockMvcBuilders.standaloneSetup(new Probe(store)).build();
-        for (var request : java.util.List.of(get("/direct"), head("/direct"), get("/indirect"))) {
+        for (var request : java.util.List.of(get("/direct"), head("/direct"), get("/indirect"), get("/snapshot"))) {
             // MockMvc can exit before restoring the request when a servlet throws.
             // Do not leave the test worker in a GET context for the next Spring startup.
             var previous = RequestContextHolder.getRequestAttributes();
@@ -47,6 +48,13 @@ class ReadOnlyConnectionTest {
         }
         mvc.perform(post("/command")).andExpect(content().string("changed"));
         mvc.perform(get("/read")).andExpect(content().string("changed"));
+        var failure = assertThrows(RuntimeException.class, () -> store.transaction(() -> {
+            store.setSetting("guard", "forbidden");
+            return null;
+        }));
+        assertTrue(org.springframework.core.NestedExceptionUtils.getMostSpecificCause(failure)
+                .getMessage().contains("SQLITE_READONLY"));
+        assertEquals("changed", store.getSetting("guard").orElseThrow());
         store.setSetting("guard", "outside-request");
         assertEquals("outside-request", store.getSetting("guard").orElseThrow());
     }

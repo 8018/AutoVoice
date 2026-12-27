@@ -91,6 +91,61 @@ class NavigationLaunchBoundaryTest {
         }
     }
 
+    // Compile the removed API shape to exercise both real Kotlin bridge and callable reference bytecode.
+    private class LegacyEdit {
+        fun commitEdit(key: String, trip: NavigationTrip, failed: () -> Unit = {}) {
+            if (key.isBlank() || trip.destination.name.isBlank()) failed()
+        }
+    }
+    private class DefaultEdit {
+        fun submit(map: LegacyEdit, trip: NavigationTrip) = map.commitEdit("current", trip)
+    }
+    private class ExplicitEdit {
+        fun submit(map: LegacyEdit, trip: NavigationTrip) = map.commitEdit("current", trip) {}
+    }
+    private class NonMapEdit {
+        fun commitEdit(value: String = "saved") = value
+        fun submit() = commitEdit()
+    }
+
+    @Test fun coordinatorsExposeNoTicketlessSubmissionAndTicketsCannotBeConstructedByCallers() {
+        for (type in listOf(NavigationMapCoordinator::class.java, NavigationEditCoordinator::class.java)) {
+            assertTrue(type.methods.none { it.name.substringBefore('$') in setOf("commitEdit", "editVerification") })
+        }
+        assertTrue(InTripEditing.Ticket::class.java.constructors.none { !it.isSynthetic })
+        assertTrue(NavigationMapCoordinator::class.java.methods.single { it.name == "prepareEditVerification" }
+            .parameterTypes.contentEquals(arrayOf(InTripEditing.Ticket::class.java, EditEvidencePort::class.java)))
+    }
+
+    @Test fun bytecodeRejectsTicketlessEditsIncludingDefaultArgumentsAndReferences() {
+        for (type in listOf(DefaultEdit::class.java, ExplicitEdit::class.java, (LegacyEdit::commitEdit).javaClass,
+                (NavigationMapPort::commitEdit).javaClass)) {
+            assertRejected(type, "A21")
+        }
+        assertRejected((NavigationEditCoordinator::prepareVerification).javaClass, "A21")
+        assertRejected((NavigationMapCoordinator<*>::prepareEditVerification).javaClass, "A21")
+        verifyClass(NonMapEdit::class.java)
+    }
+
+    @Test fun bytecodeRejectsParserCallsInSubpackagesAndReferencesButAllowsTypedEvents() {
+        assertRejected(com.autovoice.business.navigation.map.ParserBypass::class.java, "A22")
+        assertRejected((InTripEditing::accept).javaClass, "A22")
+        assertRejected((InTripEditing::presented).javaClass, "A22")
+        assertRejected((InTripEditing::click).javaClass, "A22")
+        verifyClass(NavigationInputSession::class.java)
+    }
+
+    private fun assertRejected(type: Class<*>, rule: String) {
+        val failure = assertThrows(IllegalStateException::class.java) { verifyClass(type) }
+        assertTrue("[ARCH-GUARD-$rule]" in failure.message.orEmpty(), failure.message)
+    }
+
+    private fun verifyClass(type: Class<*>) {
+        val bytes = requireNotNull(type.getResourceAsStream("/" + type.name.replace('.', '/') + ".class"))
+            .use { it.readBytes() }
+        NavigationBytecode.verify(bytes)
+    }
+
     @Test fun evenTheRegisteredSdkAdapterCannotSubmitBeforeAuthorizationOrAfterMoreSdkWork() {
         fun adapter(vararg calls: String): ByteArray {
             val writer = org.objectweb.asm.ClassWriter(0)
