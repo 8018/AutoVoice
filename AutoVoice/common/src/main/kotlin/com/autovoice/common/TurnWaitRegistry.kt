@@ -40,28 +40,39 @@ internal class TurnWaitRegistry(
     }
 
     fun open(segment: String, turn: String, request: String? = null, owner: TurnWaitOwner? = null,
-             capture: Boolean = false, legacyReply: Boolean = false): Wait {
-        val wait = Wait(segment, turn, request, legacyReply)
+             capture: Boolean = false, legacyReply: Boolean = false, lease: GatewayConnectionOwner.Lease? = null): Wait {
+        val wait = Wait(segment, turn, request, legacyReply, lease)
         check(entries.putIfAbsent(segment, wait) == null)
         if (closed) wait.fail(TurnRetired("closed"))
         wait.deferred.invokeOnCompletion { error ->
             if (error != null) wait.fail(error)
         }
+        // Keep the caller's context and TurnWaitOwner. The lease revokes the exact wait
+        // synchronously, including a stream that outlives the initial reply.
+        lease?.let { wait.bindLease(it) }
         owner?.let(wait::attach)
         if (!capture) wait.startDeadline(owner)
         return wait
     }
 
     // Progress can omit requestId. Expose only the turn, never a settlement handle.
-    fun progressTurn(body: JsonObject, epoch: Long, asr: Boolean): String? {
+    fun progressTurn(body: JsonObject, epoch: Long, asr: Boolean, lease: GatewayConnectionOwner.Lease? = null): String? {
         if (body.has("inReplyToEventId") || body.has("chatId") ||
             body.get("chat")?.let { !it.isJsonPrimitive || it.asBoolean } == true) return null
         val wait = entries[body.id("segmentId") ?: return null] ?: return null
-        if (wait.epoch != epoch || epoch != client.connectionEpoch) return null
+        if (wait.lease !== lease || wait.epoch != epoch || epoch != client.connectionEpoch) return null
         if (asr && wait.requestId != null) return null
         if (body.has("utteranceId") && body.id("utteranceId") != wait.utteranceId) return null
         if (body.has("requestId") && (body.id("requestId") ?: return null) != wait.requestId) return null
         return wait.utteranceId.takeIf { wait.awaitingReply() }
+    }
+
+    // Decision frames carry the utterance ID without a segment ID.
+    fun ownsDecision(lease: GatewayConnectionOwner.Lease, body: JsonObject, epoch: Long): Boolean {
+        val turn = body.id("utteranceId") ?: return false
+        if (epoch != client.connectionEpoch) return false
+        return entries.values.any { it.lease === lease && it.epoch == epoch && it.utteranceId == turn &&
+            (!body.has("segmentId") || body.id("segmentId") == it.segmentId) }
     }
 
     fun find(body: JsonObject, epoch: Long, legacy: Boolean = false): Wait? {
@@ -104,7 +115,8 @@ internal class TurnWaitRegistry(
         entries.values.forEach { it.fail(TurnRetired("closed")) }
     }
 
-    inner class Wait(val segmentId: String, val utteranceId: String, val requestId: String?, val legacyReply: Boolean) {
+    inner class Wait(val segmentId: String, val utteranceId: String, val requestId: String?, val legacyReply: Boolean,
+                     val lease: GatewayConnectionOwner.Lease?) {
         val deferred = CompletableDeferred<Reply>()
         @Volatile var epoch: Long? = null
             private set
@@ -130,6 +142,9 @@ internal class TurnWaitRegistry(
             }
             hook.close()
         }
+
+        fun bindLease(lease: GatewayConnectionOwner.Lease) =
+            track(lease.onClose { fail(TurnRetired("recognition lease closed")) })
 
         fun attach(owner: TurnWaitOwner) = track(owner.onRetired { fail(TurnRetired("SUPERSEDED")) })
 

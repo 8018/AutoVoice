@@ -22,6 +22,7 @@ import com.autovoice.voicecore.AudioReply
 import com.autovoice.voicecore.health.Health
 import com.autovoice.voicecore.health.Lifecycle as ComponentLifecycle
 import com.autovoice.common.telemetry.TelemetryClient
+import com.autovoice.common.telemetry.engineTelemetry
 import com.autovoice.voicecore.health.ChannelComponentReporting
 import com.autovoice.voicecore.health.ComponentStatusRegistry
 import com.autovoice.voiceengine.android.EnginePlatformPorts
@@ -308,7 +309,7 @@ class AcousticCaptureDeviceTest {
         val telemetry = TelemetryClient(source = "acoustic-test", okHttp = OkHttpClient(), baseUrl = "",
             deviceId = null, scope = scope, enabled = false)
         val render = AtomicReference<RenderReferenceSink?>()
-        val voice = VoiceEngineFactory.create(context, EnginePlatformPorts(owner, telemetry, reporting, onRenderSink = render::set))
+        val voice = VoiceEngineFactory.create(context, EnginePlatformPorts(owner.recognitionLeases(telemetry::onSessionId), telemetry.engineTelemetry(), reporting, onRenderSink = render::set))
         val engine = voice.engine
         val p = Probe(engine, voice.app, reporting, render)
         try {

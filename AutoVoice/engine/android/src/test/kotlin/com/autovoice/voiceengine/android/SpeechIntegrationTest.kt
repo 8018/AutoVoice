@@ -7,8 +7,7 @@ import com.autovoice.voiceengine.request.StreamingCloudRunner
 import com.autovoice.voiceengine.request.RealtimeChatRunner
 import com.autovoice.business.vehicle.MockVehicleState
 import com.autovoice.business.DefaultBusinessHandler
-import com.autovoice.common.telemetry.TelemetryClient
-import com.autovoice.common.telemetry.TelemetryStages
+import com.autovoice.common.api.TelemetryStages
 import com.autovoice.tts.AudioPlayer
 import com.autovoice.tts.PlaybackIdentity
 import com.autovoice.tts.api.PlaybackStage
@@ -40,7 +39,6 @@ import com.autovoice.voiceengine.api.TextSubmission
 import com.autovoice.voiceengine.api.arbiter.DecisionSink
 import com.autovoice.voiceengine.arbiter.OnDeviceArbiterEvent
 import com.autovoice.voiceengine.arbiter.OnDeviceRaceArbiter
-import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -55,12 +53,6 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.withTimeoutOrNull
-import okhttp3.OkHttpClient
-import okhttp3.mockwebserver.MockResponse
-import okhttp3.mockwebserver.MockWebServer
-import okhttp3.mockwebserver.RecordedRequest
-import org.json.JSONArray
-import org.json.JSONObject
 import org.junit.jupiter.api.Assertions.assertArrayEquals
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
@@ -675,15 +667,7 @@ class SpeechIntegrationTest {
         networkAvailable: () -> Boolean = { true },
         cloudWaitMs: Long = 100,
         sink: DecisionSink = DecisionSink {},
-        /** 默认 enabled=false 全 no-op 实例（T6），用例可注入 enabled=true + MockWebServer。 */
-        telemetry: TelemetryClient = TelemetryClient(
-            source = "button",
-            okHttp = OkHttpClient(),
-            baseUrl = "",
-            deviceId = null,
-            scope = scope,
-            enabled = false,
-        ),
+        telemetry: RecordingTelemetry = RecordingTelemetry(),
         player: AudioPlayer = AudioPlayer {},
         /** 2026-08-15：统一网络 TTS（不用系统 TTS）。默认 TTS 失败（返回 null）→ 静默记
          *  失败事件；用例可注入 fake 返回音频断言播放。 */
@@ -907,63 +891,15 @@ class SpeechIntegrationTest {
         awaitIdle(engine)
     }
 
-    /**
-     * 从 MockWebServer 取请求直到命中目标 path（上限 5 个；异步 POST 顺序不保证，
-     * 例如 uploadAudio 的 /audio 可能晚于 round 到达，需跳过）。
-     */
-    private fun takeRequestUntil(server: MockWebServer, path: String): RecordedRequest? {
-        repeat(5) {
-            val r = server.takeRequest(5, TimeUnit.SECONDS) ?: return null
-            if (r.path == path) return r
-        }
-        return null
-    }
-
-    /**
-     * 聚合全部 /api/telemetry/events 直传事件（T7 recordFor 单事件直传：每次 POST 一条，
-     * 异步顺序不保证；取到超时为止）。cache 事件在 speakViaTts 的 launch 内产生，
-     * 晚于 round 收包 → 全部经此通道。
-     */
-    private fun collectLateEvents(server: MockWebServer): List<JSONObject> {
-        val events = mutableListOf<JSONObject>()
-        while (true) {
-            val r = server.takeRequest(2, TimeUnit.SECONDS) ?: break
-            if (r.path != "/api/telemetry/events") continue
-            val arr = JSONObject(r.body.readUtf8()).getJSONArray("events")
-            for (i in 0 until arr.length()) events.add(arr.getJSONObject(i))
-        }
-        return events
-    }
-
-    /**
-     * T7 评审 C1 修复证明：tts_play 事件在轮收包前后都不丢、不串轮——
-     * 轮内到达（routeCloudReply 同步播放回调）→ 经 recordFor 并入本轮 round events，
-     * 随 end() 一并 POST；轮已关闭后到达（MediaPlayer 异步完成回调）→ 单事件直传
-     * /api/telemetry/events，utteranceId 仍属本轮（不并入下一轮）。
-     */
+    /** Verify identity and ordering at the port. TelemetryClientTest checks the HTTP bodies. */
     @Test
     fun `tts_play before and after round end both land on their utterance`() {
-        val server = MockWebServer()
-        server.start()
-        server.enqueue(MockResponse().setResponseCode(200)) // uploadAudio multipart POST
-        server.enqueue(MockResponse().setResponseCode(200)) // round POST
-        server.enqueue(MockResponse().setResponseCode(200)) // /events POST
-        val telemetryScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        val telemetry = RecordingTelemetry()
         val engineScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
         lateinit var engine: SpeechIntegrationFixture
         lateinit var playbackIdentity: PlaybackIdentity
         try {
             runBlocking {
-                val telemetry = TelemetryClient(
-                    source = "button",
-                    okHttp = OkHttpClient(),
-                    baseUrl = "http://localhost:${server.port}",
-                    deviceId = "demo-1",
-                    scope = telemetryScope,
-                    enabled = true,
-                    diagnosticConsent = { true },
-                    audioConsent = { true },
-                )
                 val pair = engine(
                     scope = engineScope,
                     local = LocalChainRunner { powerOnIntent() },
@@ -988,42 +924,18 @@ class SpeechIntegrationTest {
                 engine = pair.first
                 utter(engine)
             }
-            // 轮收包：onTurnSegment 的 uploadAudio（/audio）与 end 的 round POST 异步到达
-            // （顺序不保证），跳过非目标请求取 round——round events 应含轮内到达的
-            // tts_play（start 落入本轮）
-            val roundReq = takeRequestUntil(server, "/api/telemetry/round")
-            assertNotNull(roundReq, "end 应 POST /api/telemetry/round")
-            assertEquals("/api/telemetry/round", roundReq!!.path)
-            val roundBody = JSONObject(roundReq.body.readUtf8())
-            val utteranceId = roundBody.getString("utteranceId")
-            val roundEvents = roundBody.getJSONArray("events")
-            val playInRound = (0 until roundEvents.length()).any { i ->
-                val e = roundEvents.getJSONObject(i)
-                e.getString("stage") == TelemetryStages.TTS_PLAY_START &&
-                    e.getString("level") == "info" &&
-                    e.getJSONObject("payload").getString("source") == "network" &&
-                    e.getJSONObject("payload").getString("event") == "start"
-            }
-            assertTrue(playInRound, "轮未收包时到达的 tts_play 应并入本轮 round events")
-
-            // 轮已关闭后的迟到完成回调 → 单事件直传 /events，utteranceId 仍属本轮
-            // （迟到的 /audio 请求若晚到会被 takeRequestUntil 跳过）
+            val play = telemetry.round().single { it.stage == TelemetryStages.TTS_PLAY_START }
+            assertEquals("info", play.level)
+            assertEquals("network", play.payload["source"])
+            assertEquals("start", play.payload["event"])
             engine.onTtsPlayEvent("completed", "info", playbackIdentity.payload() + mapOf("bytes" to 8))
-            val eventsReq = takeRequestUntil(server, "/api/telemetry/events")
-            assertNotNull(eventsReq, "轮关闭后的迟到 tts_play 应 POST /api/telemetry/events")
-            assertEquals("/api/telemetry/events", eventsReq!!.path)
-            val eventsBody = JSONObject(eventsReq.body.readUtf8())
-            assertEquals(utteranceId, eventsBody.getString("utteranceId"), "迟到事件应归属本轮 utteranceId")
-            val late = eventsBody.getJSONArray("events").getJSONObject(0)
-            assertEquals(TelemetryStages.TTS_PLAY_END, late.getString("stage"))
-            assertEquals("info", late.getString("level"))
-            assertEquals("network", late.getJSONObject("payload").getString("source"))
-            assertEquals("completed", late.getJSONObject("payload").getString("event"))
-            assertTrue(late.getLong("tsMs") > 0)
+            val late = telemetry.events.dropWhile { it.stage != "end" }.single { it.stage == TelemetryStages.TTS_PLAY_END }
+            assertEquals(play.id, late.id)
+            assertEquals("info", late.level)
+            assertEquals("network", late.payload["source"])
+            assertEquals("completed", late.payload["event"])
         } finally {
             engineScope.cancel()
-            telemetryScope.cancel()
-            server.shutdown()
         }
     }
 
@@ -1083,34 +995,6 @@ class SpeechIntegrationTest {
 
     // ------------------------------------------------------------------ B1：vad_start / vad_end（需求 2）
 
-    /** 从 events 数组找指定 stage 的第一条（无则 null）。 */
-    private fun findEvent(events: JSONArray, stage: String): JSONObject? {
-        for (i in 0 until events.length()) {
-            val e = events.getJSONObject(i)
-            if (e.getString("stage") == stage) return e
-        }
-        return null
-    }
-
-    /** 统计 events 数组中指定 stage 的出现次数。 */
-    private fun countStage(events: JSONArray, stage: String): Int {
-        var n = 0
-        for (i in 0 until events.length()) {
-            if (events.getJSONObject(i).getString("stage") == stage) n++
-        }
-        return n
-    }
-
-    /** 指定 stage 全部事件的 tsMs 最小值（无该 stage 时返回 Long.MAX_VALUE）。 */
-    private fun minTsOf(events: JSONArray, stage: String): Long {
-        var min = Long.MAX_VALUE
-        for (i in 0 until events.length()) {
-            val e = events.getJSONObject(i)
-            if (e.getString("stage") == stage) min = minOf(min, e.getLong("tsMs"))
-        }
-        return min
-    }
-
     /**
      * B1（需求 2 修订）：vad start 产生 uuid——utteranceId 由首个 SpeechStart 产生（单一
      * id 贯穿全轮，vadId 与 utteranceId 是同一个），vad_start/vad_end 配对落库并随 end()
@@ -1119,60 +1003,36 @@ class SpeechIntegrationTest {
      */
     @Test
     fun `onVadStart produces utteranceId once and pairs vad_start with vad_end`() {
-        val server = MockWebServer()
-        server.start()
-        server.enqueue(MockResponse().setResponseCode(200)) // uploadAudio multipart POST
-        server.enqueue(MockResponse().setResponseCode(200)) // round POST
-        val telemetryScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
-        try {
-            runBlocking {
-                val telemetry = TelemetryClient(
-                    source = "button",
-                    okHttp = OkHttpClient(),
-                    baseUrl = "http://localhost:${server.port}",
-                    deviceId = "demo-1",
-                    scope = telemetryScope,
-                    enabled = true,
-                    diagnosticConsent = { true },
-                    audioConsent = { true },
-                )
-                val pair = engine(
-                    scope = this,
-                    local = LocalChainRunner { powerOnIntent() },
-                    cloud = CloudRunner { TextReply("好的") },
-                    telemetry = telemetry,
-                )
-                val engine = pair.first
-                engine.onVadStart() // 录音外（IDLE）的杂散 SpeechStart → 忽略，不产生 utteranceId
-                engine.onWake()
-                engine.onListeningStart()
-                engine.onVadStart() // 首个段：产生 utteranceId + utterance_start + vad_start
-                engine.onVadStart() // 同轮第二段：不重复产生 id，只记 vad_start
-                engine.onVadEnd() // 段 2 结束
-                engine.onVadEnd() // 段 1 结束（SpeechEnd 配对不校验顺序，同轮即可）
-                engine.onTurnSegment(segment)
-            }
-            val roundReq = takeRequestUntil(server, "/api/telemetry/round")
-            assertNotNull(roundReq, "end 应 POST /api/telemetry/round")
-            val events = JSONObject(roundReq!!.body.readUtf8()).getJSONArray("events")
-            val start = findEvent(events, TelemetryStages.VAD_START)
-            val end = findEvent(events, TelemetryStages.VAD_END)
-            assertNotNull(start, "应记录 vad_start")
-            assertNotNull(end, "应记录 vad_end")
-            assertTrue(end!!.getLong("tsMs") >= start!!.getLong("tsMs"), "vad_end 不得早于 vad_start")
-            // 两个段：2 条 vad_start + 2 条 vad_end，但只 1 个 utterance_start（单 id 一轮）
-            assertEquals(2, countStage(events, TelemetryStages.VAD_START), "两个语音段应有 2 条 vad_start")
-            assertEquals(2, countStage(events, TelemetryStages.VAD_END), "两个语音段应有 2 条 vad_end")
-            assertEquals(1, countStage(events, TelemetryStages.UTTERANCE_START), "同轮 utteranceId 只产生一次")
-            // utterance_start 产生于首个 vad start（不晚于第一条 vad_start）
-            assertTrue(
-                findEvent(events, TelemetryStages.UTTERANCE_START)!!.getLong("tsMs") <= minTsOf(events, TelemetryStages.VAD_START),
-                "utteranceId 应产生于首个 vad start（utterance_start 不晚于第一条 vad_start）",
+        val telemetry = RecordingTelemetry()
+        runBlocking {
+            val pair = engine(
+                scope = this,
+                local = LocalChainRunner { powerOnIntent() },
+                cloud = CloudRunner { TextReply("好的") },
+                telemetry = telemetry,
             )
-        } finally {
-            telemetryScope.cancel()
-            server.shutdown()
+            val engine = pair.first
+            engine.onVadStart() // 录音外（IDLE）的杂散 SpeechStart → 忽略，不产生 utteranceId
+            engine.onWake()
+            engine.onListeningStart()
+            engine.onVadStart() // 首个段：产生 utteranceId + utterance_start + vad_start
+            engine.onVadStart() // 同轮第二段：不重复产生 id，只记 vad_start
+            engine.onVadEnd() // 段 2 结束
+            engine.onVadEnd() // 段 1 结束（SpeechEnd 配对不校验顺序，同轮即可）
+            engine.onTurnSegment(segment)
         }
+        val events = telemetry.round()
+        val stages = events.map { it.stage }
+        assertTrue(stages.indexOf(TelemetryStages.VAD_END) >= stages.indexOf(TelemetryStages.VAD_START))
+        // 两个段：2 条 vad_start + 2 条 vad_end，但只 1 个 utterance_start（单 id 一轮）
+        assertEquals(2, events.count { it.stage == TelemetryStages.VAD_START }, "两个语音段应有 2 条 vad_start")
+        assertEquals(2, events.count { it.stage == TelemetryStages.VAD_END }, "两个语音段应有 2 条 vad_end")
+        assertEquals(1, events.count { it.stage == TelemetryStages.UTTERANCE_START }, "同轮 utteranceId 只产生一次")
+        // utterance_start 产生于首个 vad start（不晚于第一条 vad_start）
+        assertTrue(
+            stages.indexOf(TelemetryStages.UTTERANCE_START) <= stages.indexOf(TelemetryStages.VAD_START),
+            "utteranceId 应产生于首个 vad start（utterance_start 不晚于第一条 vad_start）",
+        )
     }
 
     /**
@@ -1181,49 +1041,28 @@ class SpeechIntegrationTest {
      */
     @Test
     fun `onListeningStart resets utteranceId so stale vad_end is ignored`() {
-        val server = MockWebServer()
-        server.start()
-        server.enqueue(MockResponse().setResponseCode(200)) // uploadAudio multipart POST
-        server.enqueue(MockResponse().setResponseCode(200)) // round POST
-        val telemetryScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
-        try {
-            runBlocking {
-                val telemetry = TelemetryClient(
-                    source = "button",
-                    okHttp = OkHttpClient(),
-                    baseUrl = "http://localhost:${server.port}",
-                    deviceId = "demo-1",
-                    scope = telemetryScope,
-                    enabled = true,
-                    diagnosticConsent = { true },
-                    audioConsent = { true },
-                )
-                val pair = engine(
-                    scope = this,
-                    local = LocalChainRunner { powerOnIntent() },
-                    cloud = CloudRunner { TextReply("好的") },
-                    telemetry = telemetry,
-                )
-                val engine = pair.first
-                engine.onWake()
-                engine.onListeningStart() // utt 轮 1
-                engine.onVadStart() // 产生 utt-1 + vad_start
-                engine.onListeningStart() // utt 轮 2：utteranceId 清空
-                engine.onVadEnd() // 旧轮残留 SpeechEnd → 忽略（utteranceId 为空）
-                engine.onVadStart() // 轮 2 首个段：重新产生 id
-                engine.onVadEnd()
-                engine.onTurnSegment(segment)
-            }
-            val roundReq = takeRequestUntil(server, "/api/telemetry/round")
-            assertNotNull(roundReq, "end 应 POST /api/telemetry/round")
-            val events = JSONObject(roundReq!!.body.readUtf8()).getJSONArray("events")
-            assertEquals(1, countStage(events, TelemetryStages.VAD_START), "新轮只应有 1 条 vad_start")
-            assertEquals(1, countStage(events, TelemetryStages.VAD_END), "旧轮残留 vad_end 不得落库")
-            assertEquals(1, countStage(events, TelemetryStages.UTTERANCE_START), "新轮 utteranceId 只产生一次")
-        } finally {
-            telemetryScope.cancel()
-            server.shutdown()
+        val telemetry = RecordingTelemetry()
+        runBlocking {
+            val pair = engine(
+                scope = this,
+                local = LocalChainRunner { powerOnIntent() },
+                cloud = CloudRunner { TextReply("好的") },
+                telemetry = telemetry,
+            )
+            val engine = pair.first
+            engine.onWake()
+            engine.onListeningStart() // utt 轮 1
+            engine.onVadStart() // 产生 utt-1 + vad_start
+            engine.onListeningStart() // utt 轮 2：utteranceId 清空
+            engine.onVadEnd() // 旧轮残留 SpeechEnd → 忽略（utteranceId 为空）
+            engine.onVadStart() // 轮 2 首个段：重新产生 id
+            engine.onVadEnd()
+            engine.onTurnSegment(segment)
         }
+        val events = telemetry.round()
+        assertEquals(1, events.count { it.stage == TelemetryStages.VAD_START }, "新轮只应有 1 条 vad_start")
+        assertEquals(1, events.count { it.stage == TelemetryStages.VAD_END }, "旧轮残留 vad_end 不得落库")
+        assertEquals(1, events.count { it.stage == TelemetryStages.UTTERANCE_START }, "新轮 utteranceId 只产生一次")
     }
 
     /**
@@ -1232,96 +1071,56 @@ class SpeechIntegrationTest {
      */
     @Test
     fun `device arbiter emits received and won events when cloud wins fast`() {
-        val server = MockWebServer()
-        server.start()
-        server.enqueue(MockResponse().setResponseCode(200)) // uploadAudio multipart POST
-        server.enqueue(MockResponse().setResponseCode(200)) // round POST
-        val telemetryScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
-        try {
-            runBlocking {
-                val telemetry = TelemetryClient(
-                    source = "button",
-                    okHttp = OkHttpClient(),
-                    baseUrl = "http://localhost:${server.port}",
-                    deviceId = "demo-1",
-                    scope = telemetryScope,
-                    enabled = true,
-                    diagnosticConsent = { true },
-                    audioConsent = { true },
-                )
-                val pair = engine(
-                    scope = this,
-                    local = LocalChainRunner { delay(300); powerOnIntent() },
-                    cloud = CloudRunner { delay(5); TextReply("好的") },
-                    telemetry = telemetry,
-                )
-                utter(pair.first)
-            }
-            val roundReq = takeRequestUntil(server, "/api/telemetry/round")
-            assertNotNull(roundReq, "end 应 POST /api/telemetry/round")
-            val events = JSONObject(roundReq!!.body.readUtf8()).getJSONArray("events")
-            val received = findEvent(events, TelemetryStages.DEVICE_ARBITER_RECEIVED)
-            assertNotNull(received, "应记录 device_arbiter_received")
-            assertEquals("cloud", received!!.getJSONObject("payload").getString("route"))
-            val won = findEvent(events, TelemetryStages.DEVICE_ARBITER_WON)
-            assertNotNull(won, "应记录 device_arbiter_won")
-            assertEquals("cloud", won!!.getJSONObject("payload").getString("route"))
-            assertEquals("priority", won.getJSONObject("payload").getString("reason"))
-            assertNull(findEvent(events, TelemetryStages.DEVICE_ARBITER_LOST), "本地未到不得有 lost 事件")
-        } finally {
-            telemetryScope.cancel()
-            server.shutdown()
+        val telemetry = RecordingTelemetry()
+        runBlocking {
+            val pair = engine(
+                scope = this,
+                local = LocalChainRunner { delay(300); powerOnIntent() },
+                cloud = CloudRunner { delay(5); TextReply("好的") },
+                telemetry = telemetry,
+            )
+            utter(pair.first)
         }
+        val events = telemetry.round()
+        val received = events.firstOrNull { it.stage == TelemetryStages.DEVICE_ARBITER_RECEIVED }
+        assertNotNull(received, "应记录 device_arbiter_received")
+        assertEquals("cloud", received!!.payload["route"])
+        val won = events.firstOrNull { it.stage == TelemetryStages.DEVICE_ARBITER_WON }
+        assertNotNull(won, "应记录 device_arbiter_won")
+        assertEquals("cloud", won!!.payload["route"])
+        assertEquals("priority", won.payload["reason"])
+        assertNull(events.firstOrNull { it.stage == TelemetryStages.DEVICE_ARBITER_LOST }, "本地未到不得有 lost 事件")
     }
 
     /** 仲裁器不知道当前轮；下游状态机独立判断是否采用该轮语义。 */
     @Test
     fun `new capture identity does not change old turn arbitration`() {
-        val server = MockWebServer()
-        server.start()
-        server.enqueue(MockResponse().setResponseCode(200)) // uploadAudio multipart POST
-        server.enqueue(MockResponse().setResponseCode(200)) // round POST
-        val telemetryScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        val telemetry = RecordingTelemetry()
         val entries = mutableListOf<DecisionEntry>()
         lateinit var engine: SpeechIntegrationFixture
-        try {
-            runBlocking {
-                val telemetry = TelemetryClient(
-                    source = "button",
-                    okHttp = OkHttpClient(),
-                    baseUrl = "http://localhost:${server.port}",
-                    deviceId = "demo-1",
-                    scope = telemetryScope,
-                    enabled = true,
-                    diagnosticConsent = { true },
-                    audioConsent = { true },
-                )
-                val pair = engine(
-                    scope = this,
-                    local = LocalChainRunner { delay(600); powerOnIntent() },
-                    cloud = CloudRunner {
-                        delay(200) // 云端语义返回前，模拟新一轮 vad start 已刷新 utteranceId
-                        engine.onListeningStart(interruptPlayback = false)
-                        TextReply("好的")
-                    },
-                    cloudWaitMs = 1000,
-                    telemetry = telemetry,
-                    sink = DecisionSink { entries.add(it) },
-                )
-                engine = pair.first
-                engine.onWake()
-                engine.onListeningStart()
-                engine.onCloudSegment(segment)
-                engine.onTurnSegment(segment)
-                delay(300)
-            }
-            assertEquals(listOf("cloud_won"), entries.map { it.reason })
-            // 新 capture 已切换 telemetry 聚合身份，旧轮的仲裁事件不应被写入新轮。
-            // DecisionSink 是这里验证“仲裁不认当前轮”的权威输出。
-        } finally {
-            telemetryScope.cancel()
-            server.shutdown()
+        runBlocking {
+            val pair = engine(
+                scope = this,
+                local = LocalChainRunner { delay(600); powerOnIntent() },
+                cloud = CloudRunner {
+                    delay(200) // 云端语义返回前，模拟新一轮 vad start 已刷新 utteranceId
+                    engine.onListeningStart(interruptPlayback = false)
+                    TextReply("好的")
+                },
+                cloudWaitMs = 1000,
+                telemetry = telemetry,
+                sink = DecisionSink { entries.add(it) },
+            )
+            engine = pair.first
+            engine.onWake()
+            engine.onListeningStart()
+            engine.onCloudSegment(segment)
+            engine.onTurnSegment(segment)
+            delay(300)
         }
+        assertEquals(listOf("cloud_won"), entries.map { it.reason })
+        // 新 capture 已切换 telemetry 聚合身份，旧轮的仲裁事件不应被写入新轮。
+        // DecisionSink 是这里验证“仲裁不认当前轮”的权威输出。
     }
 
     // ------------------------------------------------------------------ 用例

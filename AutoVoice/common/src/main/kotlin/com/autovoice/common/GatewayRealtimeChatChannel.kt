@@ -38,6 +38,8 @@ class GatewayRealtimeChatChannel(
 
     private fun Chat.current() = bridge.ownsChat(id, epoch)
 
+    internal fun ownsChat(): Boolean = desired && active?.current() == true
+
     fun isCurrentOutput(outputGeneration: Long): Boolean =
         desired && ready && active?.current() == true && generation.get() == outputGeneration
 

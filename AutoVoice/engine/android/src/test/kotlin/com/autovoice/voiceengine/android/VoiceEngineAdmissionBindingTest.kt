@@ -3,12 +3,9 @@ package com.autovoice.voiceengine.android
 import android.content.ContextWrapper
 import com.autovoice.voiceengine.health.EngineCapabilityEvaluator
 import com.autovoice.voiceengine.api.*
-import com.autovoice.common.GatewayConnectionOwner
-import com.autovoice.common.telemetry.TelemetryClient
 import com.autovoice.voicecore.audio.RenderReferenceSink
 import com.autovoice.voicecore.audio.RenderReferenceFrame
 import kotlinx.coroutines.flow.MutableStateFlow
-import okhttp3.OkHttpClient
 import com.autovoice.engine.channels.LocalEngineAssembly
 import com.autovoice.engine.channels.SelectedSpeechChannel
 import com.autovoice.engine.channels.SpeechChannel
@@ -48,11 +45,6 @@ internal class FakeCapture : EngineCapture {
 
 class VoiceEngineAdmissionBindingTest {
     @TempDir lateinit var dir: File
-    private fun ports(cfg: DemoConfig, reporting: ChannelComponentReporting, scope: CoroutineScope): EnginePlatformPorts =
-        EnginePlatformPorts(GatewayConnectionOwner(cfg.cloud, scope), TelemetryClient(
-            source = "test", okHttp = OkHttpClient(), baseUrl = "", deviceId = null, scope = scope, enabled = false
-        ), reporting)
-
     @Test fun `factory failure releases the local runtime and its owned scope`() = runBlocking {
         val selected = SelectedSpeechChannel.create()
         val cfg = DemoConfig.fromJson(File("../../app/src/${selected.id}/assets/demo-offline.json").readText())
@@ -68,19 +60,19 @@ class VoiceEngineAdmissionBindingTest {
         val registry = ComponentStatusRegistry()
         val reporting = ChannelComponentReporting(registry,channel.id,registry.beginGeneration(channel.id))
         reporting.registerDefaults()
-        val ports = ports(cfg, reporting, this)
+        val factory = FakeLeaseFactory()
+        val ports = EnginePlatformPorts(factory, RecordingTelemetry(), reporting)
+        val dispatcher = EngineEventDispatcher(1) {}
         try {
-            val dispatcher = EngineEventDispatcher(1) {}
-            try {
             assertThrows(IllegalStateException::class.java) {
                 runBlocking { VoiceEngineFactory.open(context, cfg, ports, dispatcher, {}, channel) { _, _ ->
                     error("controlled assembly failure")
                 } }
             }
-            } finally { dispatcher.close() }
-            assertEquals(1, closes)
-            assertFalse(engineScope.isActive)
-        } finally { ports.gateway.close(); ports.telemetry.close() }
+        } finally { dispatcher.close() }
+        assertEquals(1, closes)
+        assertFalse(engineScope.isActive)
+        assertEquals(1, factory.leases.single().closes.get())
     }
     @Test fun `actual offline factory binds accepted facts before local work and final output is observed once`() = runBlocking {
         val selected = SelectedSpeechChannel.create()
@@ -111,8 +103,7 @@ class VoiceEngineAdmissionBindingTest {
         for (id in listOf("config","iflytek.runtime","frontend","local.asr","local.nlu","vad.aux","aec")) {
             val r = reporting.reporter(id);r.report(r.start("fixture"),ComponentUpdate.ready())
         }
-        val scope = CoroutineScope(SupervisorJob()+Dispatchers.Default)
-        val ports = ports(cfg, reporting, scope)
+        val ports = EnginePlatformPorts(FakeLeaseFactory(), RecordingTelemetry(), reporting)
         lateinit var pipeline: SpeechPipeline
         val engine = DefaultVoiceEngine { config, events, changed ->
             VoiceEngineFactory.open(context, config, ports, events, changed, channel) { _, boundPipeline ->
@@ -147,6 +138,6 @@ class VoiceEngineAdmissionBindingTest {
             release.countDown()
             withTimeout(2000) { executed.await() }
             assertEquals(listOf("打开车窗"),recognized)
-        } finally { release.countDown();engine.release();ports.gateway.close();ports.telemetry.close();scope.cancel() }
+        } finally { release.countDown();engine.release() }
     }
 }

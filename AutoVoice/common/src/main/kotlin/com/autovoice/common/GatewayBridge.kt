@@ -187,9 +187,9 @@ class GatewayBridge(
     }
 
     /** Protocol-level request correlation; semantic interpretation belongs to cloud speech engines. */
-    internal fun progressTurn(message: GatewayMessage): String? = when (message.type) {
-        "pending", "reply_partial" -> waits.progressTurn(message.payload, message.connectionEpoch, asr = false)
-        "asr_turn_started", "asr_partial" -> waits.progressTurn(message.payload, message.connectionEpoch, asr = true)
+    internal fun progressTurn(message: GatewayMessage, lease: GatewayConnectionOwner.Lease? = null): String? = when (message.type) {
+        "pending", "reply_partial" -> waits.progressTurn(message.payload, message.connectionEpoch, asr = false, lease = lease)
+        "asr_turn_started", "asr_partial" -> waits.progressTurn(message.payload, message.connectionEpoch, asr = true, lease = lease)
         else -> null
     }
 

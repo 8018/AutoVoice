@@ -182,6 +182,21 @@ tasks.register("verifyEngineBoundary") {
             project(owner).configurations.getByName(configuration).incoming.resolutionResult
                 .allComponents.mapNotNull { (it.id as? ProjectComponentIdentifier)?.projectPath }.toSet()
 
+        // Platform tests use port doubles. Exercise actual transports in :common and :app only.
+        val platform = project(":engine:android")
+        for (config in platform.configurations.filter {
+            it.isCanBeResolved && (it.name.endsWith("CompileClasspath") || it.name.endsWith("RuntimeClasspath"))
+        }) {
+            val result = config.incoming.resolutionResult
+            val leaks = result.allComponents.map { it.id }.filter { id ->
+                id is ProjectComponentIdentifier && id.projectPath == ":common" ||
+                    id is ModuleComponentIdentifier && id.group in
+                        setOf("com.squareup.okhttp3", "com.squareup.retrofit2", "com.nimbusds")
+            }
+            check(leaks.isEmpty()) {
+                "Engine platform ${config.name} exposes $leaks. Inject :common:api ports from :app."
+            }
+        }
         val dmEngineDependencies = projectPaths(":dm", "compileClasspath")
             .filter { it == ":engine" || it.startsWith(":engine:") }.toSet()
         check(dmEngineDependencies == setOf(":engine:api")) {

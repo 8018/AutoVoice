@@ -1,6 +1,6 @@
 package com.autovoice.gatewayclient
 
-import com.autovoice.common.CloudConnectionOutcome
+import com.autovoice.common.api.CloudConnectionOutcome
 import com.autovoice.common.GatewayConnectionOwner
 import com.autovoice.common.GatewaySession
 import com.autovoice.voicecore.CloudConfig

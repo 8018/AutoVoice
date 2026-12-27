@@ -2,8 +2,7 @@ package com.autovoice.voiceengine.android
 
 import com.autovoice.voiceengine.request.StreamingCloudRunner
 import android.util.Log
-import com.autovoice.common.telemetry.TelemetryClient
-import com.autovoice.common.telemetry.TelemetryStages
+import com.autovoice.common.api.TelemetryStages
 import com.autovoice.business.api.OperationId
 import com.autovoice.business.api.BusinessHandler
 import com.autovoice.dm.VoiceBusinessService
@@ -21,13 +20,12 @@ import com.autovoice.voicecore.session.CloudRunner
 import com.autovoice.voicecore.session.LocalChainRunner
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.cancel
-import okhttp3.OkHttpClient
 
 internal class SpeechIntegrationFixture(
     cfg: DemoConfig,
     arbiter: SemanticArbitration,
     private val scope: CoroutineScope,
-    private val telemetry: TelemetryClient = TelemetryClient(source = "button", okHttp = OkHttpClient(), baseUrl = "", deviceId = null, scope = scope, enabled = false),
+    private val telemetry: RecordingTelemetry = RecordingTelemetry(),
     networkAvailable: () -> Boolean,
     local: LocalChainRunner,
     cloud: CloudRunner,
@@ -96,7 +94,6 @@ internal class SpeechIntegrationFixture(
         pipeline.close()
         voiceBusiness.close()
         telemetry.finishOpenRounds("engine_closed")
-        telemetry.close()
         scope.cancel()
     }
 

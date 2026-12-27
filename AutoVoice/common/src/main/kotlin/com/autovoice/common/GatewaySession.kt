@@ -1,5 +1,7 @@
 package com.autovoice.common
 
+import com.autovoice.common.api.CloudConnectionDiagnostic
+import com.autovoice.common.api.CloudConnectionOutcome
 import com.autovoice.gatewayclient.EpochFailure
 import com.autovoice.gatewayclient.GatewayClient
 import com.autovoice.gatewayclient.GatewayException
@@ -8,8 +10,6 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 
-enum class CloudConnectionOutcome { STARTED, READY, FAILED, LOST }
-data class CloudConnectionDiagnostic(val attempt: Long, val outcome: CloudConnectionOutcome)
 
 /** Its socket has already been retired by connect(), even if a later attempt is now ready. */
 private class GatewayHandshakeException(cause: GatewayException) :

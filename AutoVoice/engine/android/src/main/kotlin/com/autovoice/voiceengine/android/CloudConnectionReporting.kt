@@ -1,7 +1,7 @@
 package com.autovoice.voiceengine.android
 
-import com.autovoice.common.CloudConnectionOutcome
-import com.autovoice.common.CloudConnectionDiagnostic
+import com.autovoice.common.api.CloudConnectionOutcome
+import com.autovoice.common.api.CloudConnectionDiagnostic
 import com.autovoice.voicecore.health.*
 
 /** Diagnostic ownership is independent of the business ready-before-failure latch. */

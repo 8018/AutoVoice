@@ -1,6 +1,15 @@
 package com.autovoice.voiceengine.android
 
 import com.autovoice.voiceengine.api.*
+import android.content.ContextWrapper
+import com.autovoice.engine.channels.*
+import com.autovoice.common.api.EngineTelemetry
+import com.autovoice.common.api.RecognitionLeaseFactory
+import com.autovoice.common.api.SpeechNluListener
+import com.autovoice.voicecore.AsrEngine
+import com.autovoice.voicecore.health.*
+import com.autovoice.voiceengine.local.TextRuleNluEngine
+import java.io.File
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.*
@@ -10,7 +19,72 @@ import org.junit.jupiter.api.Assertions.*
 import org.junit.jupiter.api.Test
 
 class VoiceEngineLifecycleTest {
+    @Test fun platformPortsAcceptOnlyInterfacesForCommunicationAndTelemetry() {
+        assertEquals(setOf("acquire"), RecognitionLeaseFactory::class.java.declaredMethods.map { it.name }.toSet())
+        assertEquals(setOf("begin", "record", "recordFor", "end", "uploadAudio"),
+            EngineTelemetry::class.java.declaredMethods.map { it.name }.toSet())
+        for (name in listOf("gateway", "telemetry")) {
+            val type = EnginePlatformPorts::class.java.getDeclaredField(name).type
+            assertTrue(type.isInterface, "$name requires concrete ${type.name}")
+            assertEquals("com.autovoice.common.api", type.packageName)
+        }
+    }
+
     private val config = EngineConfig.fromJson("""{"mode":"offline","cloud":{"enabled":false,"gatewayUrl":"","waitMs":10},"local":{"asr":"fake","nlu":"rules"}}""")
+
+    @Test fun leaseIsAcquiredAndClosedOncePerGenerationIncludingFailedAssembly() = runBlocking {
+        val factory = FakeLeaseFactory()
+        val selected = SelectedSpeechChannel.create()
+        val cfg = EngineConfig.fromJson(File("../../app/src/${selected.id}/assets/demo-offline.json").readText())
+        val channel = object : SpeechChannel by selected {
+            override fun createLocalEngines(context: android.content.Context, config: EngineConfig, scope: CoroutineScope) =
+                LocalEngineAssembly(AsrEngine { _, _, _ -> null }, TextRuleNluEngine()) {}
+        }
+        val registry = ComponentStatusRegistry()
+        for (fail in listOf(false, true, false)) {
+            val reporting = ChannelComponentReporting(registry, channel.id, registry.beginGeneration(channel.id))
+            reporting.registerDefaults()
+            val ports = EnginePlatformPorts(factory, RecordingTelemetry(), reporting)
+            val engine = DefaultVoiceEngine { config, events, changed ->
+                VoiceEngineFactory.open(ContextWrapper(null), config, ports, events, changed, channel) { _, _ ->
+                    if (fail) error("capture failed")
+                    FakeCapture()
+                }
+            }
+            try {
+                coroutineScope {
+                    repeat(4) { launch {
+                        assertEquals(if (fail) EngineLifecycle.FAILED else EngineLifecycle.INITIALIZED,
+                            engine.initialize(cfg).lifecycle)
+                    } }
+                }
+                assertEquals(if (fail) 1 else 0, factory.leases.last().closes.get())
+            } finally { coroutineScope { repeat(2) { launch { engine.release() } } } }
+        }
+        assertEquals(listOf(1, 1, 1), factory.leases.map { it.closes.get() })
+    }
+
+    @Test fun failedSubscriptionBeforeRuntimePublicationClosesLease() = runBlocking {
+        val selected = SelectedSpeechChannel.create()
+        val cfg = EngineConfig.fromJson(File("../../app/src/${selected.id}/assets/demo-full.json").readText())
+        val registry = ComponentStatusRegistry()
+        val reporting = ChannelComponentReporting(registry, selected.id, registry.beginGeneration(selected.id))
+        reporting.registerDefaults()
+        val broken = object : FakeLease() {
+            override fun subscribeNlu(listener: SpeechNluListener) = error("subscription failed")
+        }
+        val ports = EnginePlatformPorts(RecognitionLeaseFactory { broken }, RecordingTelemetry(), reporting)
+        val engine = DefaultVoiceEngine { config, events, changed ->
+            VoiceEngineFactory.open(ContextWrapper(null), config, ports, events, changed, selected)
+        }
+        try {
+            val result = engine.initialize(cfg)
+            assertEquals(EngineLifecycle.FAILED, result.lifecycle)
+            assertEquals("subscription failed", result.availability.issue)
+            assertEquals(1, broken.closes.get())
+        } finally { engine.release() }
+        assertEquals(1, broken.closes.get())
+    }
 
     @Test fun chatCommandPublishesLatestCaptureEvenWhenIoCollectorIsBehind() = runBlocking {
         val runtime = Runtime()

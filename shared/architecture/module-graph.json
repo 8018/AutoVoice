@@ -118,7 +118,6 @@
           ":engine:api",
           ":engine:local-command-rules",
           ":common:api",
-          ":common",
           ":engine",
           ":engine:audio-frontend",
           ":engine:audio-frontend-legacy",
