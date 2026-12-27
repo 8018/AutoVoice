@@ -45,7 +45,7 @@ record ReleaseCommandEvidence(SkillPlatformStore store, PlatformManifests manife
         if (row.confirmedAt() == null || row.confirmedAt() <= 0 || "recovering".equals(row.status())) return false;
         if ("build_confirmed".equals(command.type())) {
             var parent = store.release(row.parentSeq());
-            var base = parent == null ? null : manifests.parseManifest(parent.manifestJson());
+            var base = parent == null ? null : ManifestCodec.parse(parent.manifestJson());
             String build = manifest.buildSha();
             if (base == null || !row.baseHash().equals(base.contentHash()) || build.equals(base.buildSha())
                     || !build.matches("[0-9a-fA-F]{40}|[0-9a-fA-F]{64}")) return false;

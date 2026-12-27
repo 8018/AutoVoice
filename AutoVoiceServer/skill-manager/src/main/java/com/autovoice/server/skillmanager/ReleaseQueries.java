@@ -10,7 +10,7 @@ import org.springframework.web.server.ResponseStatusException;
 record ReleaseQueries(SkillPlatformStore store, PlatformManifests manifests, RuntimeManifestClient runtime,
                       LongSupplier clock, ReleaseEvidence evidence, ReleaseTransitions transitions) {
     private List<String> members() {
-        return runtime == null ? List.of() : List.copyOf(runtime.instanceIds());
+        return runtime == null ? List.of() : runtime.instanceIds().stream().sorted().toList();
     }
 
     private RuntimeManifestClient.Status status() {
@@ -37,7 +37,7 @@ record ReleaseQueries(SkillPlatformStore store, PlatformManifests manifests, Run
     private String blocker(ReleaseView row, List<String> members) {
         if (!evidence.current(row.seq())) return "release_history_gap";
         if (!ReleaseEvidence.completeTargets(row)) return "target_evidence_missing";
-        var manifest = manifests.parseManifest(row.manifestJson());
+        var manifest = ManifestCodec.parse(row.manifestJson());
         if (manifest == null) return "invalid_manifest";
         if (!new ReleaseCommandEvidence(store, manifests).valid(row, manifest)) return "command_evidence_missing";
         if ("active".equals(row.status()) && !ReleaseEvidence.acknowledged(row, manifest))
@@ -54,12 +54,14 @@ record ReleaseQueries(SkillPlatformStore store, PlatformManifests manifests, Run
     }
 
     private ReleaseView latest(ReleaseView row, List<String> members, RuntimeManifestClient.Status status) {
-        var desired = manifests.parseManifest(row.manifestJson());
+        var desired = ManifestCodec.parse(row.manifestJson());
         if (desired == null || row.seq() != desired.releaseSeq() || !row.releaseId().equals(desired.releaseId())
                 || !row.contentHash().equals(desired.contentHash()))
             throw SkillPlatformRules.conflict("清单与发布记录不一致");
         if (!"active".equals(row.status()) && new ReleaseCommandEvidence(store, manifests).valid(row, desired))
-            transitions.inspectPending(row.seq(), members);
+            // Validate durable evidence against its original targets. Runtime drift blocks
+            // the feed and promotion, but operators still need the per-target diagnostics.
+            transitions.inspectPending(row.seq(), row.targets().stream().map(TargetView::instanceId).toList());
         var health = ReleaseTransitions.health(row, desired, members, status, clock.getAsLong());
         var result = observe(row, members, health);
         if (!result.liveHealth().feedBlocker().isEmpty()
@@ -85,10 +87,11 @@ record ReleaseQueries(SkillPlatformStore store, PlatformManifests manifests, Run
     }
 
     // The sequence alone cannot detect activation, an ACK refresh or revocation during the poll.
-    private record Baseline(ReleaseView row, List<String> members, String desired, String active,
-                            PublishedConnections.Version connections) {}
+    record Baseline(ReleaseView row, List<String> members, String desired, String active,
+                    PublishedConnections.Version connections) {}
 
-    private Baseline baseline(ReleaseView row) {
+    Baseline baseline(ReleaseView row) {
+        store.legacy().requireTransaction();
         return new Baseline(row, members(), store.setting("platform_desired_manifest", null),
                 store.setting("platform_active_manifest", null),
                 new PublishedConnections(store).version(row.seq(), row.releaseId()));
@@ -109,7 +112,7 @@ record ReleaseQueries(SkillPlatformStore store, PlatformManifests manifests, Run
 
     // An overlapping command wins. Preserve its durable state and withhold stale live observations
     // (including build offers). No retry loop when the head is changing continuously.
-    private ReleaseView reconcile(Baseline before, ReleaseView row, RuntimeManifestClient.Status polled) {
+    ReleaseView reconcile(Baseline before, ReleaseView row, RuntimeManifestClient.Status polled) {
         var after = baseline(row);
         return latest(row, after.members(), after.equals(before) ? polled : null);
     }

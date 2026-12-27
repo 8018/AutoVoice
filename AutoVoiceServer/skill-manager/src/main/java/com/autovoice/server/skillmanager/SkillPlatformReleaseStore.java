@@ -32,11 +32,10 @@ final class SkillPlatformReleaseStore {
                               String contentHash, String manifestJson, String status, Long rollbackTargetSeq,
                               String reason, String actor, String sessionId, String idempotencyKey,
                               String sourceCandidateHash, List<String> targets) {
+        store.requireTransaction();
         long now = clock.getAsLong();
         long seq;
         try (var c = store.connect()) {
-            boolean standalone = c.getAutoCommit();
-            if (standalone) c.setAutoCommit(false);
             try (var q = c.prepareStatement("""
                     INSERT INTO platform_releases(release_id,parent_seq,base_hash,candidate_hash,content_hash,
                     manifest_json,status,rollback_target_seq,reason,actor,session_id,idempotency_key,
@@ -73,7 +72,6 @@ final class SkillPlatformReleaseStore {
                 q.setLong(3, now);
                 q.executeUpdate();
             }
-            if (standalone) c.commit();
         } catch (SQLException e) {
             if (e.getMessage() != null && e.getMessage().contains("UNIQUE")) {
                 throw new IllegalStateException("idempotent_duplicate", e);

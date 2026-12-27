@@ -66,7 +66,7 @@ record ReleaseProjection(SkillPlatformStore store, PlatformManifests manifests, 
         legacy.requireTransaction();
         if (candidate != null && candidate.changes().has("rollbackTo")) {
             var target = store.release(candidate.changes().path("rollbackTo").asLong(-1));
-            base = target == null ? null : manifests.parseManifest(target.manifestJson());
+            base = target == null ? null : ManifestCodec.parse(target.manifestJson());
             if (base == null || !base.contentHash().equals(next.contentHash()))
                 throw SkillPlatformRules.conflict("回滚清单缺失或不一致");
         }

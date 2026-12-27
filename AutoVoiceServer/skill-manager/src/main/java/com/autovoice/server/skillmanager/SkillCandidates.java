@@ -51,7 +51,7 @@ final class SkillCandidates {
             long targetSeq = changes.path("rollbackTo").asLong(-1);
             var target = store.release(targetSeq);
             if (target == null) throw SkillPlatformRules.bad("回滚目标不存在");
-            var targetManifest = manifests.parseManifest(target.manifestJson());
+            var targetManifest = ManifestCodec.parse(target.manifestJson());
             if (targetManifest == null) throw SkillPlatformRules.conflict("回滚目标清单不可用");
             blockers = new ArrayList<>(rollbackCompatibility(targetManifest, active));
             businessPrompt = manifests.promptForManifest(targetManifest, "business");

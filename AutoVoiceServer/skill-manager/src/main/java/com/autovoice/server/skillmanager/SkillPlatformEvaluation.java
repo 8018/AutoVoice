@@ -262,13 +262,18 @@ final class SkillPlatformEvaluation {
         return store.task(taskId);
     }
 
-    public synchronized CompletableFuture<TaskView> runTaskAsync(String taskId) {
-        var existing = running.get(taskId);
-        if (existing != null && !existing.isDone()) return CompletableFuture.completedFuture(store.task(taskId));
-        var future = CompletableFuture.supplyAsync(() -> runTaskNow(taskId), worker);
-        running.put(taskId, future);
+    public CompletableFuture<TaskView> runTaskAsync(String taskId) {
+        // Reserve per task before dispatch. Neither scheduling nor a gateway call needs a global lock.
+        var future = new CompletableFuture<TaskView>();
+        if (running.compute(taskId, (id, prior) -> prior == null || prior.isDone() ? future : prior) != future)
+            return CompletableFuture.completedFuture(store.task(taskId));
         future.whenComplete((value, error) -> running.remove(taskId, future));
-        return future;
+        try {
+            return future.completeAsync(() -> runTaskNow(taskId), worker);
+        } catch (RuntimeException rejected) {
+            future.completeExceptionally(rejected);
+            throw rejected;
+        }
     }
 
     public TaskView cancelTask(String taskId) {

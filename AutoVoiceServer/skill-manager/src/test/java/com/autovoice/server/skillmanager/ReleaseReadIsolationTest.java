@@ -243,7 +243,7 @@ class ReleaseReadIsolationTest extends SkillPlatformReleaseFixture {
         assertEquals(0, service.activeReleaseSeq());
     }
 
-    // Hold only the GET's response. Commands and other reads must remain free to use the same client.
+    // Hold only the first response. Commands and other reads must remain free to use the same client.
     private <T> T whileObserving(Callable<T> query, Runnable command) throws Exception {
         var entered = new CountDownLatch(1);
         var resume = new CountDownLatch(1);
@@ -325,5 +325,131 @@ class ReleaseReadIsolationTest extends SkillPlatformReleaseFixture {
         runtime.beforeReturn = () -> fail("no release to observe");
         assertTrue(service.releases().isEmpty());
         assertThrows(ResponseStatusException.class, () -> service.release(99));
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void revocationDuringRefreshDiscardsPartialAndCompleteReceipts(boolean complete) throws Exception {
+        setupWeatherSkill();
+        confirm(WEATHER, "one");
+        var original = store.release(1);
+        var desired = service.desiredManifest();
+        receipts(desired, complete ? desired : service.activeManifest());
+        var result = whileObserving(() -> service.refreshReceipts(1),
+                () -> service.revokeCredential("amap-maps", "admin", "local"));
+        assertTrue(new PublishedConnections(store).revoked(desired));
+        assertEquals(original, store.release(1), "no ACK, status, event or timestamp from a stale poll");
+        assertEquals("unverified", result.liveHealth().state());
+        assertEquals(0, service.activeReleaseSeq());
+    }
+
+    @Test void draftDoesNotInvalidateCommittedReceiptInputs() throws Exception {
+        setupWeatherSkill();
+        confirm(WEATHER, "one");
+        var desired = service.desiredManifest();
+        receipts(desired, desired);
+        var result = whileObserving(() -> service.refreshReceipts(1), () -> draft("unrelated"));
+        assertEquals("active", result.status());
+        assertEquals(1, service.activeReleaseSeq());
+    }
+
+    @Test void candidateAndGetCanFinishWhileActiveRefreshWaits() throws Exception {
+        setupWeatherSkill();
+        confirm(WEATHER, "one");
+        activate();
+        var durable = store.release(1);
+        var result = whileObserving(() -> service.refreshReceipts(1), () -> {
+            assertEquals("active", service.release(1).status());
+            assertDoesNotThrow(() -> candidate(WEATHER));
+        });
+        assertEquals("active", result.status());
+        assertEquals(durable, store.release(1));
+    }
+
+    @Test void newerRefreshWinsAndActiveEvidenceCannotBeReplaced() throws Exception {
+        setupWeatherSkill();
+        confirm(WEATHER, "one");
+        receipts(service.desiredManifest(), service.activeManifest());
+        var result = whileObserving(() -> service.refreshReceipts(1), this::activate);
+        assertEquals("active", result.status());
+        assertEquals(1, store.release(1).events().stream().filter(e -> e.type().equals("active")).count());
+        assertEquals(store.release(1).targets(), result.targets());
+    }
+
+    @Test void racingConfirmationsReturnOneReleaseForTheSameKey() throws Exception {
+        setupWeatherSkill();
+        var view = candidate(WEATHER);
+        runRegression(view, suiteHash());
+        String hash = view.candidate().candidateHash();
+        var request = new ConfirmRequest(true, "test", "one", "admin", "session", null);
+        int initialNotifications = notified.size();
+        var result = whileObserving(() -> service.confirmCandidate(hash, request),
+                () -> assertEquals(1, service.confirmCandidate(hash, request).seq()));
+        assertEquals(1, result.seq());
+        assertEquals(initialNotifications + 1, notified.size());
+        assertEquals(1, store.latestReleaseSeq());
+        assertEquals(1, store.release(1).events().stream().filter(e -> e.type().equals("confirmed")).count());
+        assertThrows(ResponseStatusException.class, () -> service.confirmCandidate("wrong", request));
+    }
+
+    @Test void pendingMembershipDriftIsDiagnosableButNeverAdvances() throws Exception {
+        setupWeatherSkill();
+        confirm(WEATHER, "one");
+        var original = store.release(1);
+        var controller = new SkillPlatformController(service);
+        for (var members : List.of(List.of("gw-west"), List.of("gw-east", "gw-west", "extra"),
+                List.of("gw-east", "gw-east"), List.<String>of())) {
+            runtime.configuredInstances = members;
+            for (var row : List.of(controller.release(1), controller.releases().getFirst())) {
+                assertEquals("pending", row.status());
+                assertEquals(2, row.liveHealth().targets().size());
+                assertTrue(row.liveHealth().anomalies().contains("membership_changed"));
+                assertFalse(row.liveHealth().feedBlocker().isEmpty());
+                assertEquals("", row.liveHealth().availableBuild());
+            }
+            assertThrows(ResponseStatusException.class, () -> service.refreshReceipts(1));
+            assertThrows(ResponseStatusException.class, service::runtimePlatformConfig);
+            assertEquals(original, store.release(1));
+        }
+        runtime.configuredInstances = List.of("gw-east", "gw-west");
+        activate();
+    }
+
+    @Test void changedPinsOrMembersInvalidateThePollBeforeAnyAckIsWritten() throws Exception {
+        setupWeatherSkill();
+        confirm(WEATHER, "one");
+        var original = store.release(1);
+        var pending = service.desiredManifest();
+        receipts(pending, pending);
+        var members = runtime.configuredInstances;
+        var drift = whileObserving(() -> service.refreshReceipts(1),
+                () -> runtime.configuredInstances = List.of("gw-east"));
+        assertTrue(drift.liveHealth().anomalies().contains("membership_changed"));
+        assertEquals(original, store.release(1));
+        runtime.configuredInstances = members;
+        var key = PublishedConnections.key(pending);
+        var stale = whileObserving(() -> service.refreshReceipts(1), () -> store.setSetting(key, "{}"));
+        assertEquals("unverified", stale.liveHealth().state());
+        assertFalse(stale.liveHealth().feedBlocker().isBlank());
+        assertEquals(original, store.release(1));
+        assertEquals(0, service.activeReleaseSeq());
+    }
+
+    @Test void failedTargetInsertRollsBackPinsAndReleaseEvidence() throws Exception {
+        setupWeatherSkill();
+        confirm(WEATHER, "one");
+        var before = store.release(1);
+        var next = service.desiredManifest().withRelease(2, "invalid-targets");
+        var key = PublishedConnections.key(next);
+        assertNull(store.setting(key, null));
+        // Deliberately violate the (release_seq, instance_id) unique constraint after freezing.
+        var error = assertThrows(IllegalStateException.class, () -> new ReleaseWriter(store).create(
+                next, 1L, before.contentHash(), before.candidateHash(), "confirmed", null,
+                "test", "actor", "session", "duplicate-targets", null, List.of("east", "east")));
+        assertTrue(error.getCause() instanceof java.sql.SQLException);
+        assertNull(store.setting(key, null));
+        assertEquals(1, store.releaseWatermark());
+        assertNull(store.release(2));
+        assertEquals(before, store.release(1));
     }
 }

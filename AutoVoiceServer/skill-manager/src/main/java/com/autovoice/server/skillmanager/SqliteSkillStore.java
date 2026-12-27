@@ -74,6 +74,11 @@ public class SqliteSkillStore {
 
     private final ThreadLocal<Connection> borrowed = new ThreadLocal<>();
 
+    /** Serialize only the local commit phase of competing commands, across service facades. */
+    synchronized <T> T serializedTransaction(java.util.function.Supplier<T> work) {
+        return transaction(work);
+    }
+
     /** Synchronous local work only. DAOs close their handles, the outer scope owns commit. */
     <T> T transaction(java.util.function.Supplier<T> work) {
         if (borrowed.get() != null) throw new IllegalStateException("nested transaction");

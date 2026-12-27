@@ -50,7 +50,7 @@ record RuntimePlatformFeed(SkillPlatformStore store, PlatformManifests manifests
         if (!evidence.current(latest)) return null;
         boolean initial = latest == 0;
         var release = initial ? null : store.release(latest);
-        var desired = initial ? active : manifests.parseManifest(store.setting("platform_desired_manifest", ""));
+        var desired = initial ? active : ManifestCodec.parse(store.setting("platform_desired_manifest", ""));
         if (initial) {
             if (!evidence.initial(active)) return null;
         } else if (release == null) {

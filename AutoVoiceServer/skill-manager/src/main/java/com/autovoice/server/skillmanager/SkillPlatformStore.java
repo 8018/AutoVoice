@@ -545,22 +545,8 @@ final class SkillPlatformStore {
     }
     Map<String, Object> chatValidation(String candidateHash) { return releaseStore().chatValidation(candidateHash); }
 
-    private SkillPlatformReleaseStore releaseStore() {
+    SkillPlatformReleaseStore releaseStore() {
         return new SkillPlatformReleaseStore(store, clock, SkillPlatformStore::readJson);
-    }
-
-    ReleaseView createRelease(String releaseId, Long parentSeq, String baseHash, String candidateHash,
-                              String contentHash, String manifestJson, String status, Long rollbackTargetSeq,
-                              String reason, String actor, String sessionId, String idempotencyKey,
-                              String sourceCandidateHash, List<String> targets) {
-        var manifest = new PlatformManifests(this, null).parseManifest(manifestJson);
-        if (manifest == null || !manifest.releaseId().equals(releaseId)) throw SkillPlatformRules.conflict("发布清单无效");
-        return store.withinTransaction(() -> {
-            new ConnectionPinWriter(this).freeze(manifest);
-            return releaseStore().createRelease(releaseId, parentSeq, baseHash, candidateHash, contentHash,
-                    manifestJson, status, rollbackTargetSeq, reason, actor, sessionId, idempotencyKey,
-                    sourceCandidateHash, targets);
-        });
     }
 
     ReleaseView release(long seq) { return releaseStore().release(seq); }

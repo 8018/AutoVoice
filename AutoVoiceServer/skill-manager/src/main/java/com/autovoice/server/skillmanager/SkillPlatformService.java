@@ -72,7 +72,7 @@ public final class SkillPlatformService implements AutoCloseable {
 
     boolean readOnlyAuthorized() { return manifests.readOnlyAuthorized(); }
     public boolean migrationAllowed() { return manifests.migrationAllowed(); }
-    RuntimeManifest parseManifest(String json) { return manifests.parseManifest(json); }
+    RuntimeManifest parseManifest(String json) { return ManifestCodec.parse(json); }
     RuntimeManifest activeManifest() { return manifests.activeManifest(); }
     RuntimeManifest desiredManifest() { return manifests.desiredManifest(); }
     long activeReleaseSeq() { return manifests.activeReleaseSeq(); }

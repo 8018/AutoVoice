@@ -463,10 +463,45 @@ class ServerArchitectureGuardTest {
         assertTrue(error.getMessage().contains("S14"));
     }
 
+    @Test void releasePersistenceCannotConstructOrReachOrchestration() {
+        var classes = new ClassFileImporter().importPath(Path.of(System.getProperty("server.api.skill-manager")));
+        var writers = new HashSet<String>();
+        var stores = new HashSet<String>();
+        for (var type : classes) {
+            if (type.getSimpleName().endsWith("Store")) {
+                stores.add(type.getSimpleName());
+                checkPersistence(type, new HashSet<>());
+            }
+            for (var call : type.getMethodCallsFromSelf()) {
+                if (call.getTargetOwner().getSimpleName().equals("SkillPlatformReleaseStore")
+                        && call.getTarget().getName().equals("createRelease"))
+                    writers.add(type.getSimpleName());
+            }
+        }
+        assertTrue(stores.containsAll(Set.of("SkillPlatformStore", "SkillPlatformReleaseStore")));
+        assertTrue(writers.equals(Set.of("ReleaseWriter")), "[ARCH-GUARD-S16] " + writers
+                + " Remediation: keep connection pins and release insertion in ReleaseWriter.");
+    }
+
+    // Constructor/field injection alone misses local new expressions and helper factories.
+    private static void checkPersistence(JavaClass source, Set<JavaClass> visited) {
+        if (!visited.add(source)) return;
+        for (var edge : source.getDirectDependenciesFromSelf()) {
+            var target = edge.getTargetClass();
+            if (!target.getPackageName().equals(source.getPackageName())) continue;
+            assertTrue(!Set.of("PlatformManifests", "ConnectionPinWriter", "ReleaseWriter", "ReleaseQueries",
+                    "ReleaseProjection", "ReleaseTransitions", "SkillPlatformService", "SkillPlatformReleaseCoordinator",
+                    "RuntimePlatformFeed", "PublishedConnections").contains(target.getSimpleName()),
+                    () -> "[ARCH-GUARD-S16] " + edge.getDescription()
+                            + " Remediation: compose release policy outside persistence, including method bodies.");
+            checkPersistence(target, visited);
+        }
+    }
+
     @Test void releaseQueriesCannotIssueCommands() {
         Path path = Path.of(System.getProperty("server.api.skill-manager"));
         var classes = new ClassFileImporter().importPath(path);
-        var reads = Set.of("ReleaseQueries", "ReleaseEvidence", "ReleaseBuildEvidence", "ReleaseCommandEvidence", "RuntimePlatformFeed", "ReleaseTransitions", "PublishedConnections");
+        var reads = Set.of("ManifestCodec", "ReleaseQueries", "ReleaseEvidence", "ReleaseBuildEvidence", "ReleaseCommandEvidence", "RuntimePlatformFeed", "ReleaseTransitions", "PublishedConnections");
         var seen = new HashSet<String>();
         for (var type : classes) {
             for (var call : type.getMethodCallsFromSelf()) {
@@ -491,10 +526,10 @@ class ServerArchitectureGuardTest {
             for (var call : type.getMethodCallsFromSelf()) {
                 String owner = call.getTargetOwner().getSimpleName();
                 String method = call.getTarget().getName();
-                boolean forbidden = Set.of("ReleaseProjection", "ConnectionPinWriter", "SkillPlatformReleaseCoordinator",
+                boolean forbidden = Set.of("ReleaseProjection", "ReleaseWriter", "ConnectionPinWriter", "SkillPlatformReleaseCoordinator",
                         "SkillWebhookNotifier", "SkillPlatformService").contains(owner)
                         || ("PlatformManifests".equals(owner) && !Set.of("activeManifest", "activeReleaseSeq",
-                        "manifestForHash", "migrationAllowed", "parseManifest", "promptForManifest", "publishedPrompt").contains(method))
+                        "manifestForHash", "migrationAllowed", "promptForManifest", "publishedPrompt").contains(method))
                         || ("RuntimeManifestClient".equals(owner) && !Set.of("instanceIds", "status").contains(method))
                         || call.getTargetOwner().getPackageName().equals("java.sql")
                         || (owner.endsWith("Store") && !Set.of("legacy", "transaction", "requireTransaction",

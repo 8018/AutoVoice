@@ -52,8 +52,8 @@ class ReleaseAuthorizationTest extends SkillPlatformReleaseFixture {
         service = new SkillPlatformService(legacy, store, config, gateway, evaluations, notified::add);
         var initial = service.activeManifest();
         var original = initial.withRelease(1, "first");
-        store.createRelease(original.releaseId(), 0L, initial.contentHash(), original.contentHash(), original.contentHash(),
-                SkillPlatformModel.canonical(original), "pending", null, "first", "admin", "s", null, null, members);
+        new ReleaseWriter(store).create(original, 0L, initial.contentHash(), original.contentHash(),
+                "pending", null, "first", "admin", "s", null, null, members);
         SkillPlatformReleaseFixture.migratedCommand(store, original, initial.contentHash());
         store.setSetting("platform_desired_manifest", SkillPlatformModel.canonical(original));
         store.setSetting("platform_desired_release_seq", "1");

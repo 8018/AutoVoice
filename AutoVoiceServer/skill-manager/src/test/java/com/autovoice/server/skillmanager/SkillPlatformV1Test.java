@@ -1043,8 +1043,8 @@ class SkillPlatformV1Test {
     }
 
     private void recordRelease(RuntimeManifest manifest, Long parent, String baseHash, String status) {
-        store.createRelease(manifest.releaseId(), parent, baseHash, manifest.contentHash(), manifest.contentHash(),
-                canonical(manifest), status, null, "test", "admin", "session", null, null, runtime.instanceIds());
+        new ReleaseWriter(store).create(manifest, parent, baseHash, manifest.contentHash(),
+                status, null, "test", "admin", "session", null, null, runtime.instanceIds());
         SkillPlatformReleaseFixture.migratedCommand(store, manifest, baseHash);
     }
 

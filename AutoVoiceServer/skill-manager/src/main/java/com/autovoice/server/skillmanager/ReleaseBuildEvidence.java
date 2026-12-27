@@ -43,7 +43,7 @@ record ReleaseBuildEvidence(SkillPlatformStore store, PlatformManifests manifest
 
     // At publication #1 a hot gateway may still hold the unbound migration or an older attested build.
     void addInitialPredecessors(String baseHash, List<String> accepted) {
-        var base = manifests.parseManifest(store.setting("platform_initial_alignment", ""));
+        var base = ManifestCodec.parse(store.setting("platform_initial_alignment", ""));
         if (base == null || !baseHash.equals(base.contentHash()) || !"manager".equals(base.instanceId())) return;
         var original = verifiedBootstrap(base);
         if (original != null && !accepted.contains(original)) accepted.add(original);
@@ -64,7 +64,7 @@ record ReleaseBuildEvidence(SkillPlatformStore store, PlatformManifests manifest
                     SkillPlatformModel.MigrationReport.class);
             if (migration == null || !migration.switchAllowed() || !hash.equals(migration.initialManifestHash()))
                 return null;
-            var old = manifests.parseManifest(store.setting("platform_manifest_by_hash_" + hash, ""));
+            var old = ManifestCodec.parse(store.setting("platform_manifest_by_hash_" + hash, ""));
             return old != null && hash.equals(old.contentHash()) && "manager".equals(old.instanceId())
                     && old.releaseSeq() == 0 && "initial".equals(old.releaseId())
                     && old.snapshotVersion() == 0 && old.buildSha().isEmpty()

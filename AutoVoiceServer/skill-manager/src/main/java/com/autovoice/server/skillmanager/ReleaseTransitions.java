@@ -26,7 +26,7 @@ record ReleaseTransitions(SkillPlatformStore store, PlatformManifests manifests)
                 || !ReleaseEvidence.completeTargets(release) || !OPEN.contains(release.status())
                 || release.events().stream().anyMatch(e -> "active".equals(e.type()))
                 || !manifests.migrationAllowed()) throw inconsistent();
-        var next = manifests.parseManifest(release.manifestJson());
+        var next = ManifestCodec.parse(release.manifestJson());
         var commands = new ReleaseCommandEvidence(store, manifests);
         if (!commands.valid(release, next) || targets.isEmpty() || new HashSet<>(targets).size() != targets.size()
                 || !targets.stream().sorted().toList().equals(release.targets().stream()
@@ -36,7 +36,7 @@ record ReleaseTransitions(SkillPlatformStore store, PlatformManifests manifests)
                     || !release.contentHash().equals(t.desiredHash()))) throw inconsistent();
 
         String raw = store.setting("platform_desired_manifest", "");
-        var desired = raw.isEmpty() ? manifests.activeManifest() : manifests.parseManifest(raw);
+        var desired = raw.isEmpty() ? manifests.activeManifest() : ManifestCodec.parse(raw);
         var active = manifests.activeManifest();
         if (desired == null || active == null || !Long.toString(active.releaseSeq()).equals(store.setting("platform_active_release_seq", ""))
                 || active.releaseSeq() < 0 || active.releaseSeq() >= seq
@@ -202,7 +202,7 @@ record ReleaseTransitions(SkillPlatformStore store, PlatformManifests manifests)
         long parent = current.parentSeq() == null ? 0 : current.parentSeq();
         if (!new ReleaseCommandEvidence(store, manifests).valid(current, manifest)
                 || !historicalReplacement(current, manifest)) throw inconsistent();
-        var base = parent == 0 ? manifests.parseManifest(store.setting("platform_manifest_by_hash_" + current.baseHash(), ""))
+        var base = parent == 0 ? ManifestCodec.parse(store.setting("platform_manifest_by_hash_" + current.baseHash(), ""))
                 : priorManifest(parent);
         if (base == null || !base.contentHash().equals(current.baseHash())
                 || !ReleaseEvidence.activationRecorded(current) || !ReleaseEvidence.acknowledged(current, manifest)
@@ -216,7 +216,7 @@ record ReleaseTransitions(SkillPlatformStore store, PlatformManifests manifests)
 
     private RuntimeManifest priorManifest(long seq) {
         var row = store.release(seq);
-        var manifest = row == null ? null : manifests.parseManifest(row.manifestJson());
+        var manifest = row == null ? null : ManifestCodec.parse(row.manifestJson());
         if (manifest == null || manifest.releaseSeq() != seq || !manifest.releaseId().equals(row.releaseId())
                 || !manifest.contentHash().equals(row.contentHash())) throw inconsistent();
         return manifest;
