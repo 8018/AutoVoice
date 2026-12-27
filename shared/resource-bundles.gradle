@@ -17,6 +17,7 @@ if (project == rootProject) {
         }
     }
     publish('wireFixtures', 'fixtures', ['**/*.json', 'protocol/README.md'])
+    publish('climateBoundaries', 'fixtures', ['climate-boundaries.json'])
     publish('navigationBaseline', 'fixtures', ['navigation/baseline.json'])
     publish('testContracts', 'contracts', ['*.json'])
     publish('climateSchema', 'contracts', ['climate-actions.schema.json'])
@@ -50,6 +51,10 @@ def consume = { name, resources ->
 def sets = extensions.findByName('android')?.sourceSets ?: sourceSets
 if (rootProject.name == 'AutoVoiceServer' && path == ':app') {
     consume('navigationBaseline', sets.test.resources)
+    return
+}
+if (rootProject.name == 'AutoVoiceServer' && path == ':nlu-gateway') {
+    consume('climateBoundaries', sets.test.resources)
     return
 }
 consume('wireFixtures', sets.test.resources)

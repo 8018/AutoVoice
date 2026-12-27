@@ -6,6 +6,37 @@ from climate import parse, infer
 
 
 class ClimateTest(unittest.TestCase):
+    def test_shared_http_boundaries(self):
+        from http.client import HTTPConnection
+        from threading import Thread
+        from unittest.mock import Mock
+        from serve import Handler, NluServer
+
+        cases = Path(__file__).resolve().parents[2] / "shared/fixtures/climate-boundaries.json"
+        with NluServer(("127.0.0.1", 0), Handler) as server:
+            server.model = Mock()
+            server.model.scores.return_value = [.9, .05, .01]
+            worker = Thread(target=server.serve_forever, daemon=True)
+            worker.start()
+            try:
+                for case in json.loads(cases.read_text(encoding="utf8")):
+                    with self.subTest(case=case["name"]):
+                        server.model.reset_mock()
+                        # The 96-character cutoff belongs to the Java client.
+                        # Direct inference still accepts a padded command.
+                        conn = HTTPConnection(*server.server_address, timeout=3)
+                        try:
+                            conn.request("POST", "/infer", json.dumps(case["request"]).encode())
+                            response = conn.getresponse()
+                            self.assertEqual(response.status, 200)
+                            self.assertEqual(json.loads(response.read()), case["response"])
+                            self.assertEqual(server.model.scores.call_count, int(bool(case["response"])))
+                        finally:
+                            conn.close()
+            finally:
+                server.shutdown()
+                worker.join()
+
     def test_non_commands_and_repeated_power_do_not_queue_behind_model(self):
         import threading
         from http.client import HTTPConnection
