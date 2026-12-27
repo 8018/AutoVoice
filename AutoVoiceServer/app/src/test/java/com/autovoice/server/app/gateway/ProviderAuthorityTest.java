@@ -113,7 +113,10 @@ class ProviderAuthorityTest {
             var service = (TravelGuideProvider) ctor.newInstance(new OkHttpClient(),"","key","",server.url("/").toString());
             var field = cls.getDeclaredField("tasks");
             field.setAccessible(true);
-            var tasks = (Map<?,?>) field.get(service);
+            var registry = field.get(service);
+            var entries = registry.getClass().getDeclaredField("tasks");
+            entries.setAccessible(true);
+            var tasks = (Map<?,?>) entries.get(registry);
             var provider = new ClassicOnlineSpeechProvider((pcm,ctx) -> "plan", (t,ctx) ->
                     calls.incrementAndGet() == 1 ? pending : CompletableFuture.completedFuture(reply), service);
             try (var close = (AutoCloseable) service; var h = gateway(provider,8000)) {
