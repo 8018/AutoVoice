@@ -1142,7 +1142,7 @@ class SkillPlatformV1Test {
         store.setSetting("platform_active_manifest", canonical(current));
         store.setSetting("platform_active_release_seq", "2");
         store.setSetting("platform_active_release_id", "current");
-        ReleaseEvidence.promptProjection(new PlatformManifests(store, runtime), current).forEach(store::setSetting);
+        ReleaseEvidence.promptProjection(store.releaseView(), current).forEach(store::setSetting);
         store.setSetting("platform_desired_manifest", canonical(current));
         store.setSetting("platform_desired_release_seq", "2");
         // The current release needs independent activation evidence, unlike the incompatible rollback target.
@@ -1451,8 +1451,7 @@ class SkillPlatformV1Test {
         var base = service.activeManifest();
         var car = vehicleCandidate().manifest().withRelease(1, "windows");
         projectPending(car, null, base.contentHash());
-        var manifests = new PlatformManifests(store, runtime);
-        var transitions = new ReleaseTransitions(store, manifests);
+        var transitions = new ReleaseTransitions(store.releaseView());
         var members = runtime.instanceIds();
         var bodies = List.of(canonical(car), canonical(base), "", canonical(base.withRelease(0, "foreign")),
                 canonical(car.withRelease(1, "foreign")), canonical(car.withRelease(9, "future")), "{", "null", " ");
@@ -1568,7 +1567,7 @@ class SkillPlatformV1Test {
         var initial = service.activeManifest();
         var car = activateVehicleRelease();
         var row = store.release(1);
-        var evidence = new ReleaseEvidence(store, new PlatformManifests(store, runtime));
+        var evidence = new ReleaseEvidence(store.releaseView());
         // Each field independently holds the committed value, predecessor, absence or a conflict.
         var fields = List.of("platform_active_manifest", "platform_desired_manifest", "platform_active_release_seq",
                 "platform_desired_release_seq", "platform_active_release_id");

@@ -90,7 +90,8 @@ public class RuntimeManifestClient {
 
     private Expected expected() {
         return store.transaction(() -> {
-            var platform = RuntimePlatformFeed.verified(store, this);
+            var platform = RuntimePlatformFeed.verified(new SkillPlatformStore(store).releaseView(),
+                    instanceIds());
             if (platform != null) return new Expected("", List.of(), platform.manifest(), platform.revoked());
             return new Expected(ConfigService.compose(store.getSetting("system_prompt").orElse(""),
                     store.getSetting("studio_prompt").orElse("")), store.findAll(true).stream()

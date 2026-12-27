@@ -6,19 +6,14 @@ import com.autovoice.server.skillmcp.SkillConfig;
 import java.util.*;
 
 /** One database snapshot. Never use the permissive desired-to-active fallback for a runtime pull. */
-record RuntimePlatformFeed(SkillPlatformStore store, PlatformManifests manifests, ReleaseEvidence evidence,
-                           ReleaseTransitions transitions) {
+record RuntimePlatformFeed(ReleaseReadView store) {
     /** Null only for installations which have never had a managed release. */
-    static Snapshot verified(SqliteSkillStore legacy, RuntimeManifestClient runtime) {
-        legacy.requireTransaction();
-        var store = new SkillPlatformStore(legacy);
+    static Snapshot verified(ReleaseReadView store, List<String> members) {
+        store.requireTransaction();
         if (store.setting("platform_migration_v1", null) == null && store.releaseWatermark() == 0 && store.latestReleaseSeq() == 0
                 && store.setting("platform_active_manifest", null) == null
                 && store.setting("platform_desired_manifest", null) == null) return null;
-        var manifests = new PlatformManifests(store, runtime);
-        var feed = new RuntimePlatformFeed(store, manifests, new ReleaseEvidence(store, manifests),
-                new ReleaseTransitions(store, manifests));
-        var projection = feed.snapshot(runtime == null ? List.of() : runtime.instanceIds());
+        var projection = new RuntimePlatformFeed(store).snapshot(members);
         if (projection == null) throw SkillPlatformRules.conflict("发布投影不可用");
         return projection;
     }
@@ -40,9 +35,11 @@ record RuntimePlatformFeed(SkillPlatformStore store, PlatformManifests manifests
     }
 
     private Snapshot snapshot(List<String> members) {
-        store.legacy().requireTransaction();
-        if (!manifests.migrationAllowed()) return null;
-        var active = manifests.activeManifest();
+        store.requireTransaction();
+        var evidence = new ReleaseEvidence(store);
+        var transitions = new ReleaseTransitions(store);
+        if (!store.migrationAllowed()) return null;
+        var active = store.activeManifest();
         if (active == null || !active.releaseId().equals(store.setting("platform_active_release_id", ""))
                 || !Long.toString(active.releaseSeq()).equals(store.setting("platform_active_release_seq", "")))
             return null;
@@ -64,13 +61,13 @@ record RuntimePlatformFeed(SkillPlatformStore store, PlatformManifests manifests
             if (!checked.manifest().equals(desired))
                 throw SkillPlatformRules.conflict("期望清单尚未完成投影");
         }
-        String business = manifests.promptForManifest(desired, "business");
-        String chat = manifests.promptForManifest(desired, "chat");
+        String business = store.promptForManifest(desired, "business");
+        String chat = store.promptForManifest(desired, "chat");
         if (!desired.validAllHashes(business, chat)) return null;
         var accepted = new ArrayList<String>();
         if (!initial && release.baseHash() != null && !release.baseHash().isBlank()) accepted.add(release.baseHash());
         if (!accepted.contains(desired.contentHash())) accepted.add(desired.contentHash());
-        if (latest == 1) new ReleaseBuildEvidence(store, manifests).addInitialPredecessors(release.baseHash(), accepted);
+        if (latest == 1) new ReleaseBuildEvidence(store).addInitialPredecessors(release.baseHash(), accepted);
         var revoked = store.revocationWatermarks();
         var fingerprints = new TreeMap<String, String>();
         var connections = new PublishedConnections(store).read(desired, revoked);

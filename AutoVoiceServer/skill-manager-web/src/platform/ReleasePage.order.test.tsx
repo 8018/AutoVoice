@@ -294,3 +294,22 @@ it.each(['wrong sequence', 'wrong release', 'wrong hash', 'failure'])(
     expect(screen.getByText('发布 #2 · two')).toBeVisible()
     expectFrozen(true)
   })
+
+it('keeps both actions frozen after two identical offline lists overtake an active receipt', async () => {
+  const first = pending<object>()
+  const offline = rows('unverified')
+  api.listReleases.mockResolvedValueOnce(rows('active')).mockResolvedValueOnce(offline).mockResolvedValueOnce(offline)
+  api.refreshRelease.mockReturnValueOnce(first.promise)
+  const user = userEvent.setup()
+  render(page(undefined, vi.fn(), { candidates: [ready] }))
+  await user.click(await screen.findByText('刷新回执'))
+  for (let i = 0; i < 2; i++) {
+    await user.click(screen.getByText('刷新发布记录'))
+    expect(await screen.findByText(/当前实例状态 · unverified/)).toBeVisible()
+    expectFrozen(true)
+  }
+  expect(api.listReleases).toHaveBeenCalledTimes(3)
+  await act(async () => first.resolve(rows('active')[0]))
+  expect(screen.getByText(/当前实例状态 · unverified/)).toBeVisible()
+  expectFrozen(true)
+})

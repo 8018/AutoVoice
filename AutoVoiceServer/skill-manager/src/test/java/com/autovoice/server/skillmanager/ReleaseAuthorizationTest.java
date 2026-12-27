@@ -2,10 +2,14 @@ package com.autovoice.server.skillmanager;
 
 import static com.autovoice.server.skillmanager.SkillPlatformApi.*;
 import static org.junit.jupiter.api.Assertions.*;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import com.autovoice.server.contracts.skill.RuntimeManifest;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import java.util.List;
+import java.util.Set;
 import java.util.concurrent.*;
 import java.util.concurrent.atomic.AtomicLong;
 import org.junit.jupiter.api.Test;
@@ -16,6 +20,56 @@ import org.springframework.web.server.ResponseStatusException;
 
 class ReleaseAuthorizationTest extends SkillPlatformReleaseFixture {
     enum Race { CANCEL, EXPIRE, REMOVE_EVIDENCE, REPLACE_TASK, CONFIRM_FIRST }
+
+    @Test void snapshotHasNoWriteOrStoreEscapeAndEnforcesQueryOnly() {
+        var allowed = Set.of("release", "releases", "releaseWatermark", "latestReleaseSeq", "setting",
+                "revocationWatermarks", "connectionRevision", "migrationAllowed", "activeManifest",
+                "manifestForHash", "promptForManifest", "publishedPrompt", "requireTransaction");
+        for (var method : ReleaseReadView.class.getDeclaredMethods())
+            assertTrue(allowed.contains(method.getName()), method::toString);
+        var snapshots = new ReleaseSnapshots(store);
+        snapshots.read(view -> {
+            view.requireTransaction();
+            assertThrows(IllegalStateException.class, () -> store.setSetting("snapshot_probe", "rejected"));
+            return null;
+        });
+        assertNull(store.setting("snapshot_probe", null));
+        assertThrows(IllegalStateException.class, legacy::requireTransaction);
+    }
+
+    @Test void adminCookieCannotReadGatewayProjectionAndAnonymousCannotReadOrRefresh() throws Exception {
+        var sessions = new AdminSessionStore(System::currentTimeMillis, 60_000);
+        var mvc = org.springframework.test.web.servlet.setup.MockMvcBuilders
+                .standaloneSetup(new SkillPlatformController(service), new SkillPlatformRuntimeController(service))
+                .addInterceptors(new AdminAuthInterceptor(sessions, "gateway")).build();
+        var active = service.activeManifest();
+        var notices = List.copyOf(notified);
+        runtime.beforeReturn = () -> fail("unauthorized requests must not poll");
+        mvc.perform(get("/api/admin/platform/releases")).andExpect(status().isUnauthorized());
+        mvc.perform(post("/api/admin/platform/releases/1/refresh")).andExpect(status().isUnauthorized());
+        mvc.perform(get("/api/skills/platform-config")
+                .cookie(new jakarta.servlet.http.Cookie(AdminController.COOKIE_NAME, sessions.create())))
+                .andExpect(status().isForbidden());
+        assertEquals(0, store.releaseWatermark());
+        assertEquals(active, service.activeManifest());
+        assertEquals(notices, notified);
+    }
+
+    @Test void missingApprovalOrEvidenceCannotStartConfirmation() throws Exception {
+        setupWeatherSkill();
+        var view = candidate("{\"connections\":[\"amap-maps\"],\"skills\":[\"umbrella\"]}");
+        var active = service.activeManifest();
+        var notices = List.copyOf(notified);
+        runtime.beforeReturn = () -> fail("must authorize before polling");
+        for (boolean approved : List.of(false, true)) {
+            var error = assertThrows(ResponseStatusException.class, () -> service.confirmCandidate(
+                    view.candidate().candidateHash(), new ConfirmRequest(approved, "review", "k", "admin", "s", null)));
+            assertEquals(approved ? 412 : 400, error.getStatusCode().value());
+            assertEquals(0, store.releaseWatermark());
+            assertEquals(active, service.activeManifest());
+            assertEquals(notices, notified);
+        }
+    }
 
     @Test void staleOkReceiptCannotAlignARevokedInitialCatalog() throws Exception {
         var aligned = store.setting("platform_initial_alignment", "");

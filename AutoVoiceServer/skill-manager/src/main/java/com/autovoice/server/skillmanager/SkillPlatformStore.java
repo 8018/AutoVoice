@@ -553,11 +553,11 @@ final class SkillPlatformStore {
     ReleaseView releaseByIdempotency(String key) { return releaseStore().releaseByIdempotency(key); }
     List<ReleaseView> releases() { return releaseStore().releases(); }
     long releaseWatermark() { return releaseStore().watermark(); }
-    record ReleaseWatermark(long sequence, long receiptVersion) {}
-    ReleaseWatermark releaseWatermark(long seq) {
+    ReleaseReadView releaseView() { return ReleaseSnapshots.view(this); }
+    ReleaseReadView.Watermark releaseWatermark(long seq) {
         store.requireTransaction();
         var releases = releaseStore();
-        return new ReleaseWatermark(releases.watermark(), releases.receiptVersion(seq));
+        return new ReleaseReadView.Watermark(releases.watermark(), releases.receiptVersion(seq));
     }
     long latestReleaseSeq() { return releaseStore().latestReleaseSeq(); }
     ReleaseView mapRelease(Connection c, ResultSet r) throws SQLException { return releaseStore().mapRelease(c, r); }

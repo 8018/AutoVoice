@@ -188,6 +188,35 @@ class ReleaseReadIsolationTest extends SkillPlatformReleaseFixture {
         assertEquals(notifications, notified);
     }
 
+    @Test void releaseReadsCannotReachCommandCapabilities() {
+        var forbidden = Set.of(SkillPlatformStore.class, SqliteSkillStore.class, PlatformManifests.class,
+                ReleaseWriter.class, ReleaseProjection.class, SkillWebhookNotifier.class,
+                SkillPlatformReleaseCoordinator.class, SkillPlatformReleaseStore.class, RuntimeManifestClient.class);
+        for (var type : List.of(ReleaseQueries.class, ReleaseObservation.class, ReleaseEvidence.class, RuntimePlatformFeed.class,
+                ReleaseBuildEvidence.class, ReleaseCommandEvidence.class, ReleaseTransitions.class,
+                PublishedConnections.class)) {
+            for (var field : type.getDeclaredFields())
+                assertFalse(forbidden.contains(field.getType()), field::toString);
+        }
+    }
+
+    @Test void corruptedManifestIdentityCannotBeRepairedByQueries() throws Exception {
+        setupWeatherSkill();
+        confirm(WEATHER, "one");
+        activate();
+        try (var db = legacy.connect(); var sql = db.createStatement()) {
+            assertEquals(1, sql.executeUpdate("UPDATE platform_releases SET release_id='foreign' WHERE seq=1"));
+        }
+        var before = database();
+        var notices = List.copyOf(notified);
+        runtime.beforeReturn = () -> assertThrows(IllegalStateException.class, legacy::requireTransaction);
+        assertThrows(ResponseStatusException.class, service::releases);
+        assertThrows(ResponseStatusException.class, () -> service.release(1));
+        assertEquals(before, database());
+        assertEquals(notices, notified);
+        assertEquals(1, service.activeReleaseSeq());
+    }
+
     private Map<String, List<List<String>>> database() throws Exception {
         var result = new TreeMap<String, List<List<String>>>();
         try (var connection = legacy.connect(); var sql = connection.createStatement();
@@ -341,7 +370,7 @@ class ReleaseReadIsolationTest extends SkillPlatformReleaseFixture {
         receipts(desired, complete ? desired : service.activeManifest());
         var result = whileObserving(() -> service.refreshReceipts(1),
                 () -> service.revokeCredential("amap-maps", "admin", "local"));
-        assertTrue(new PublishedConnections(store).revoked(desired));
+        assertTrue(new PublishedConnections(store.releaseView()).revoked(desired));
         assertEquals(original, store.release(1), "no ACK, status, event or timestamp from a stale poll");
         assertEquals("unverified", result.liveHealth().state());
         assertEquals(0, service.activeReleaseSeq());
@@ -500,11 +529,16 @@ class ReleaseReadIsolationTest extends SkillPlatformReleaseFixture {
         var next = service.desiredManifest().withRelease(2, "invalid-targets");
         var key = PublishedConnections.key(next);
         assertNull(store.setting(key, null));
+        var original = database();
+        var notices = List.copyOf(notified);
         // Deliberately violate the (release_seq, instance_id) unique constraint after freezing.
         var error = assertThrows(IllegalStateException.class, () -> new ReleaseWriter(store).create(
                 next, 1L, before.contentHash(), before.candidateHash(), "confirmed", null,
                 "test", "actor", "session", "duplicate-targets", null, List.of("east", "east")));
         assertTrue(error.getCause() instanceof java.sql.SQLException);
+        assertEquals(original, database());
+        assertEquals(notices, notified);
+        assertEquals(0, service.activeReleaseSeq());
         assertNull(store.setting(key, null));
         assertEquals(1, store.releaseWatermark());
         assertNull(store.release(2));

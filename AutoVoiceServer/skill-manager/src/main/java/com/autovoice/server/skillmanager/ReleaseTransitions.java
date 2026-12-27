@@ -5,7 +5,7 @@ import com.autovoice.server.contracts.skill.RuntimeManifest;
 import java.util.*;
 
 /** One release identity and lineage policy for confirmation, observation, retries and recovery. */
-record ReleaseTransitions(SkillPlatformStore store, PlatformManifests manifests) {
+record ReleaseTransitions(ReleaseReadView store) {
     static final Set<String> OPEN = Set.of("confirmed", "deploying", "pending", "partial", "unverified", "recovering");
 
     record Checked(ReleaseView release, RuntimeManifest manifest, RuntimeManifest predecessor,
@@ -20,14 +20,14 @@ record ReleaseTransitions(SkillPlatformStore store, PlatformManifests manifests)
 
     /** Partial projections may only be inspected for diagnostics or explicit repair. */
     Checked inspectPending(long seq, List<String> targets) {
-        store.legacy().requireTransaction();
+        store.requireTransaction();
         var release = store.release(seq);
-        if (release == null || !new ReleaseEvidence(store, manifests).current(seq)
+        if (release == null || !new ReleaseEvidence(store).current(seq)
                 || !ReleaseEvidence.completeTargets(release) || !OPEN.contains(release.status())
                 || release.events().stream().anyMatch(e -> "active".equals(e.type()))
-                || !manifests.migrationAllowed()) throw inconsistent();
+                || !store.migrationAllowed()) throw inconsistent();
         var next = ManifestCodec.parse(release.manifestJson());
-        var commands = new ReleaseCommandEvidence(store, manifests);
+        var commands = new ReleaseCommandEvidence(store);
         if (!commands.valid(release, next) || targets.isEmpty() || new HashSet<>(targets).size() != targets.size()
                 || !targets.stream().sorted().toList().equals(release.targets().stream()
                     .map(TargetView::instanceId).sorted().toList())
@@ -36,8 +36,8 @@ record ReleaseTransitions(SkillPlatformStore store, PlatformManifests manifests)
                     || !release.contentHash().equals(t.desiredHash()))) throw inconsistent();
 
         String raw = store.setting("platform_desired_manifest", "");
-        var desired = raw.isEmpty() ? manifests.activeManifest() : ManifestCodec.parse(raw);
-        var active = manifests.activeManifest();
+        var desired = raw.isEmpty() ? store.activeManifest() : ManifestCodec.parse(raw);
+        var active = store.activeManifest();
         if (desired == null || active == null || !Long.toString(active.releaseSeq()).equals(store.setting("platform_active_release_seq", ""))
                 || active.releaseSeq() < 0 || active.releaseSeq() >= seq
                 || (active.releaseSeq() == 0 && !"initial".equals(active.releaseId()))) throw inconsistent();
@@ -62,7 +62,7 @@ record ReleaseTransitions(SkillPlatformStore store, PlatformManifests manifests)
                 if (!verifiedReplacement(active, prior, release, next)) throw inconsistent();
             } else if (parent > 0 && !"active".equals(store.release(parent).status())) throw inconsistent();
         } else {
-            var restored = release.rollbackTargetSeq() == 0 ? manifests.manifestForHash(next.contentHash())
+            var restored = release.rollbackTargetSeq() == 0 ? store.manifestForHash(next.contentHash())
                     : priorManifest(release.rollbackTargetSeq());
             if (restored == null || !active.contentHash().equals(restored.contentHash())
                     || (release.rollbackTargetSeq() > 0 && !active.equals(restored))
@@ -70,8 +70,8 @@ record ReleaseTransitions(SkillPlatformStore store, PlatformManifests manifests)
                     || !restored.contentHash().equals(next.contentHash())
                     || !store.release(parent).baseHash().equals(next.contentHash())) throw inconsistent();
         }
-        var business = manifests.publishedPrompt(next, "business").effective();
-        var chat = manifests.publishedPrompt(next, "chat").effective();
+        var business = store.publishedPrompt(next, "business").effective();
+        var chat = store.publishedPrompt(next, "chat").effective();
         if (!next.validAllHashes(business, chat)) throw inconsistent();
         return new Checked(release, next, prior, business, chat,
                 next.equals(desired) && Long.toString(seq).equals(pointer));
@@ -86,11 +86,11 @@ record ReleaseTransitions(SkillPlatformStore store, PlatformManifests manifests)
                 || !desired.buildSha().matches("[0-9a-fA-F]{40}|[0-9a-fA-F]{64}")) return false;
         var original = store.release(active.releaseSeq());
         return original != null && members(original).equals(members(row))
-                && active.validAllHashes(manifests.publishedPrompt(active, "business").effective(),
-                        manifests.publishedPrompt(active, "chat").effective())
+                && active.validAllHashes(store.publishedPrompt(active, "business").effective(),
+                        store.publishedPrompt(active, "chat").effective())
                 && new PublishedConnections(store).revokedBoth(active, desired)
-                && desired.validAllHashes(manifests.publishedPrompt(desired, "business").effective(),
-                        manifests.publishedPrompt(desired, "chat").effective());
+                && desired.validAllHashes(store.publishedPrompt(desired, "business").effective(),
+                        store.publishedPrompt(desired, "chat").effective());
     }
 
     private static List<String> members(ReleaseView row) {
@@ -99,7 +99,7 @@ record ReleaseTransitions(SkillPlatformStore store, PlatformManifests manifests)
 
     // Iterative and strictly descending, independent of the history page size or candidate retention.
     private boolean verifiedReplacement(RuntimeManifest active, RuntimeManifest prior, ReleaseView row, RuntimeManifest next) {
-        var commands = new ReleaseCommandEvidence(store, manifests);
+        var commands = new ReleaseCommandEvidence(store);
         while (prior.releaseSeq() > active.releaseSeq()) {
             var parent = store.release(prior.releaseSeq());
             if (parent == null || !"superseded".equals(parent.status()) || !commands.valid(parent, prior)
@@ -179,16 +179,16 @@ record ReleaseTransitions(SkillPlatformStore store, PlatformManifests manifests)
         if (seq <= 0 || seq >= parent.seq()) return false;
         var active = priorManifest(seq);
         var baseline = store.release(seq);
-        return "active".equals(baseline.status()) && new ReleaseCommandEvidence(store, manifests).valid(baseline, active)
+        return "active".equals(baseline.status()) && new ReleaseCommandEvidence(store).valid(baseline, active)
                 && ReleaseEvidence.activationRecorded(baseline) && ReleaseEvidence.acknowledged(baseline, active)
                 && verifiedReplacement(active, priorManifest(parent.seq()), row, next);
     }
 
     /** Never reconstruct active state from a detached row or an unacknowledged target. */
     RuntimeManifest activation(ReleaseView release) {
-        store.legacy().requireTransaction();
+        store.requireTransaction();
         var current = store.release(release.seq());
-        if (current == null || !new ReleaseEvidence(store, manifests).current(current.seq())
+        if (current == null || !new ReleaseEvidence(store).current(current.seq())
                 || !current.releaseId().equals(release.releaseId()) || current.targets().isEmpty())
             throw inconsistent();
         if (!"active".equals(current.status())) {
@@ -200,17 +200,17 @@ record ReleaseTransitions(SkillPlatformStore store, PlatformManifests manifests)
         // Historical activation is authoritative when repairing legacy partial projections.
         var manifest = priorManifest(current.seq());
         long parent = current.parentSeq() == null ? 0 : current.parentSeq();
-        if (!new ReleaseCommandEvidence(store, manifests).valid(current, manifest)
+        if (!new ReleaseCommandEvidence(store).valid(current, manifest)
                 || !historicalReplacement(current, manifest)) throw inconsistent();
         var base = parent == 0 ? ManifestCodec.parse(store.setting("platform_manifest_by_hash_" + current.baseHash(), ""))
                 : priorManifest(parent);
         if (base == null || !base.contentHash().equals(current.baseHash())
                 || !ReleaseEvidence.activationRecorded(current) || !ReleaseEvidence.acknowledged(current, manifest)
-                || !manifest.validAllHashes(manifests.publishedPrompt(manifest, "business").effective(),
-                        manifests.publishedPrompt(manifest, "chat").effective())) throw inconsistent();
+                || !manifest.validAllHashes(store.publishedPrompt(manifest, "business").effective(),
+                        store.publishedPrompt(manifest, "chat").effective())) throw inconsistent();
         // Hash-indexed artifacts may have been reissued with another release identity.
         if (parent == 0) base = base.withRelease(0, "initial");
-        new ReleaseEvidence(store, manifests).requireRepairable(current, manifest, base);
+        new ReleaseEvidence(store).requireRepairable(current, manifest, base);
         return manifest;
     }
 

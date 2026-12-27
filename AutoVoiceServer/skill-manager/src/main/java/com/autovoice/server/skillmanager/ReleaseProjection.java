@@ -13,7 +13,7 @@ record ReleaseProjection(SkillPlatformStore store, PlatformManifests manifests, 
     /** Reconstruct a pre-transaction desired projection only from a complete, current release. */
     void repairDesired(long seq, List<String> targets) {
         store.legacy().requireTransaction();
-        var checked = new ReleaseTransitions(store, manifests).inspectPending(seq, targets);
+        var checked = new ReleaseTransitions(store.releaseView()).inspectPending(seq, targets);
         if (checked.projected()) {
             projectConnections(checked.manifest());
             return;
@@ -30,9 +30,9 @@ record ReleaseProjection(SkillPlatformStore store, PlatformManifests manifests, 
 
     void activate(ReleaseView release, RuntimeManifest desired) {
         store.legacy().requireTransaction();
-        var verified = new ReleaseTransitions(store, manifests).activation(release);
+        var verified = new ReleaseTransitions(store.releaseView()).activation(release);
         if (!verified.equals(desired)) throw SkillPlatformRules.conflict("发布清单已变化");
-        if (!"active".equals(release.status()) && new PublishedConnections(store).revoked(desired))
+        if (!"active".equals(release.status()) && new PublishedConnections(store.releaseView()).revoked(desired))
             throw SkillPlatformRules.conflict("连接凭据已撤销，不能激活此发布");
         long seq = release.seq();
         var candidate = store.candidate(release.candidateHash());
@@ -80,17 +80,17 @@ record ReleaseProjection(SkillPlatformStore store, PlatformManifests manifests, 
 
     void repairPrompts(RuntimeManifest manifest) {
         legacy.requireTransaction();
-        ReleaseEvidence.promptProjection(manifests, manifest).forEach((key, value) -> {
+        ReleaseEvidence.promptProjection(store.releaseView(), manifest).forEach((key, value) -> {
             if (!value.equals(store.setting(key, null))) store.setSetting(key, value);
         });
     }
 
     private void applyReleasePrompts(RuntimeManifest manifest) {
-        ReleaseEvidence.promptProjection(manifests, manifest).forEach(store::setSetting);
+        ReleaseEvidence.promptProjection(store.releaseView(), manifest).forEach(store::setSetting);
     }
 
     void projectConnections(RuntimeManifest manifest) {
-        var configs = new PublishedConnections(store).read(manifest, store.revocationWatermarks());
+        var configs = new PublishedConnections(store.releaseView()).read(manifest, store.revocationWatermarks());
         var enabled = new HashSet<String>();
         for (var c : configs) {
             enabled.add(c.id());

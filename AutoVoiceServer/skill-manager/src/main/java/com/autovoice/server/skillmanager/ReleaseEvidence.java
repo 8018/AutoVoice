@@ -5,7 +5,7 @@ import com.autovoice.server.contracts.skill.RuntimeManifest;
 import java.util.*;
 
 /** Persisted evidence only. Transient runtime observations cannot replace historical receipts. */
-record ReleaseEvidence(SkillPlatformStore store, PlatformManifests manifests) {
+record ReleaseEvidence(ReleaseReadView store) {
     private static final Set<String> TARGET_EVENTS = Set.of(
             "targets_bound", "confirmed", "build_confirmed", "recovery_requested");
 
@@ -39,10 +39,10 @@ record ReleaseEvidence(SkillPlatformStore store, PlatformManifests manifests) {
                 && desired.buildSha().equals(t.buildSha()));
     }
 
-    static Map<String, String> promptProjection(PlatformManifests manifests, RuntimeManifest manifest) {
+    static Map<String, String> promptProjection(ReleaseReadView store, RuntimeManifest manifest) {
         var settings = new LinkedHashMap<String, String>();
         for (String scope : List.of("business", "chat")) {
-            var prompt = manifests.publishedPrompt(manifest, scope);
+            var prompt = store.publishedPrompt(manifest, scope);
             settings.put("platform_" + scope + "_prompt", prompt.effective());
             settings.put("platform_" + scope + "_prompt_raw", prompt.raw());
             settings.put("platform_" + scope + "_active_revision", Integer.toString(prompt.revision()));
@@ -86,7 +86,7 @@ record ReleaseEvidence(SkillPlatformStore store, PlatformManifests manifests) {
     }
 
     boolean matches(ReleaseView release, RuntimeManifest desired) {
-        return desired.equals(manifests.activeManifest())
+        return desired.equals(store.activeManifest())
                 && desired.equals(ManifestCodec.parse(store.setting("platform_desired_manifest", "")))
                 && Long.toString(release.seq()).equals(store.setting("platform_active_release_seq", ""))
                 && release.releaseId().equals(store.setting("platform_active_release_id", ""))
@@ -96,7 +96,7 @@ record ReleaseEvidence(SkillPlatformStore store, PlatformManifests manifests) {
 
     /** The initial release predates the history table. Only its desired projection may be absent. */
     boolean initial(RuntimeManifest active) {
-        store.legacy().requireTransaction();
+        store.requireTransaction();
         if (!current(0) || active == null || active.releaseSeq() != 0 || !"initial".equals(active.releaseId())
                 || !"initial".equals(store.setting("platform_active_release_id", ""))
                 || !"0".equals(store.setting("platform_active_release_seq", ""))

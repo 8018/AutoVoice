@@ -45,8 +45,9 @@ public final class SkillPlatformService implements AutoCloseable {
         EvaluationSuiteStore suites = new EvaluationSuiteStore(legacy);
         this.previewService = new SkillPlatformPreviewService(manifests, store, compiler, suites, clock);
         this.evaluation = new SkillPlatformEvaluation(legacy, store, manifests, previewService, evaluations, runtime, clock);
-        this.queries = new ReleaseQueries(store, manifests, runtime, clock,
-                new ReleaseEvidence(store, manifests), new ReleaseTransitions(store, manifests));
+        this.queries = new ReleaseQueries(new ReleaseSnapshots(store),
+                runtime == null ? List::of : runtime::instanceIds,
+                runtime == null ? () -> null : runtime::status, clock);
         this.releaseCoordinator = new SkillPlatformReleaseCoordinator(
                 manifests, legacy, store, compiler, evaluation, runtime, effectiveNotifier, clock, queries);
         this.sources = new SkillConnections(manifests, store, effectiveNotifier);

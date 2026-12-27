@@ -285,7 +285,7 @@ final class SkillManifestCompiler {
         var toolDeps = dependency.putObject("tools");
         new TreeMap<>(toolRevisionKeys).forEach(toolDeps::put);
         if (!promptRevisions.isEmpty()) dependency.set("promptRevisions", promptRevisions);
-        var fingerprints = new PublishedConnections(store).candidateFingerprints(manifest);
+        var fingerprints = new PublishedConnections(store.releaseView()).candidateFingerprints(manifest);
         if (!fingerprints.isEmpty()) dependency.set("connectionFingerprints", JSON.valueToTree(fingerprints));
         if (rawChanges != null && rawChanges.has("recoveryBuild")) {
             dependency.put("recoveryBuild", buildSha);

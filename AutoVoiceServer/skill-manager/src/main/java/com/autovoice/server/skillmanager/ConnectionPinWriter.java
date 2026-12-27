@@ -9,7 +9,7 @@ record ConnectionPinWriter(SkillPlatformStore store) {
     void freeze(RuntimeManifest manifest) {
         store.legacy().requireTransaction();
         var pins = new TreeMap<String, String>();
-        for (var cfg : new PublishedConnections(store).resolve(manifest, store.revocationWatermarks())) {
+        for (var cfg : new PublishedConnections(store.releaseView()).resolve(manifest, store.revocationWatermarks())) {
             var row = store.connectionRevision(cfg.id(), Math.toIntExact(cfg.updatedAt()));
             // v1 did not bind addresses or tool settings. Verify once against a second projection,
             // then preserve that independent binding even after newer drafts and releases supersede it.
