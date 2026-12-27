@@ -30,3 +30,18 @@ tasks.test {
     inputs.files(mainClasses)
     systemProperty("dm.mainClasses", mainClasses.asPath)
 }
+
+// Inspect production outputs only. No implementation is added to the DM test classpath.
+val transportModules = listOf(
+    ":voice-core", ":common:api", ":engine:api", ":business:api", ":tts:api",
+    ":engine:local-command-rules", ":dm", ":engine", ":business", ":tts",
+)
+for (module in transportModules) {
+    val owner = if (module == path) project else evaluationDependsOn(module)
+    val outputs = owner.extensions.getByType<SourceSetContainer>().getByName("main").output.classesDirs
+    tasks.test {
+        inputs.files(outputs)
+        systemProperty("transport.$module", outputs.asPath)
+    }
+}
+tasks.test { systemProperty("transport.modules", transportModules.joinToString(",")) }
