@@ -22,15 +22,20 @@ class TransportBoundaryTest {
             import java.net.*;
             import java.net.http.*;
             import java.io.*;
+            import javax.net.SocketFactory;
+            import javax.net.ssl.SSLSocketFactory;
             class Calls {
                 interface Ref<A, B> { B apply(A arg) throws Exception; }
                 interface Pair<A, B, C> { C apply(A a, B b) throws Exception; }
+                interface Layer { Socket apply(Socket s, String host, int port, boolean close) throws Exception; }
                 interface Connect { void apply(Socket s, SocketAddress a) throws Exception; }
                 void direct(URL u, Socket s, SocketAddress a, HttpClient c, HttpRequest r,
                             HttpResponse.BodyHandler<String> h) throws Exception {
                     u.openStream();
                     u.openConnection();
                     s.connect(a);
+                    SocketFactory.getDefault().createSocket("localhost", 443);
+                    ((SSLSocketFactory) SSLSocketFactory.getDefault()).createSocket(s, "localhost", 443, true);
                     new Socket("localhost", 80);
                     c.send(r, h);
                     c.sendAsync(r, h);
@@ -38,6 +43,8 @@ class TransportBoundaryTest {
                 void refs(HttpClient c) {
                     Ref<URL, InputStream> stream = URL::openStream;
                     Ref<URL, URLConnection> connection = URL::openConnection;
+                    Pair<InetAddress, Integer, Socket> plain = SocketFactory.getDefault()::createSocket;
+                    Layer tls = ((SSLSocketFactory) SSLSocketFactory.getDefault())::createSocket;
                     Connect connect = Socket::connect;
                     Pair<String, Integer, Socket> socket = Socket::new;
                     Pair<HttpRequest, HttpResponse.BodyHandler<String>, ?> sync = c::send;
@@ -45,6 +52,8 @@ class TransportBoundaryTest {
                 }
                 void local(String value) throws Exception {
                     new Socket();
+                    SocketFactory.getDefault().createSocket();
+                    ((SSLSocketFactory) SSLSocketFactory.getDefault()).createSocket();
                     new Socket(Proxy.NO_PROXY);
                     URLEncoder.encode(new URI(value).getPath(), "UTF-8");
                 }
@@ -53,6 +62,7 @@ class TransportBoundaryTest {
         assertEquals(0, ToolProvider.getSystemJavaCompiler().run(null, null, null, "-proc:none", source.path))
         val issues = violations(File(dir, "Calls.class").readBytes())
         val targets = listOf("URL.openStream", "URL.openConnection", "Socket.connect",
+            "javax/net/SocketFactory.createSocket", "javax/net/ssl/SSLSocketFactory.createSocket",
             "Socket.<init>", "HttpClient.send", "HttpClient.sendAsync")
         for (method in listOf("direct", "refs")) {
             for (target in targets) {
@@ -125,6 +135,8 @@ class TransportBoundaryTest {
         "java/net/Socket", "javax/net/ssl/SSLSocket" -> name == "connect" ||
             (name == "<init>" && (descriptor.startsWith("(Ljava/lang/String;I") ||
                 descriptor.startsWith("(Ljava/net/InetAddress;I")))
+        "javax/net/SocketFactory", "javax/net/ssl/SSLSocketFactory" ->
+            name == "createSocket" && !descriptor.startsWith("()")
         "java/net/http/HttpClient" -> name == "send" || name == "sendAsync"
         "java/nio/channels/SocketChannel", "java/nio/channels/AsynchronousSocketChannel" ->
             name == "connect" || (name == "open" && descriptor.startsWith("(Ljava/net/SocketAddress;"))
