@@ -95,7 +95,10 @@ public enum WindowCommand {
             if (!explicit) {
                 if (!topic && !checkImplicit) continue;
                 if (COMPLETED.matcher(clause).matches()) return true;
-                if (!IMPLIED.matcher(clause).matches()) continue;
+                // Test an implied predicate before the question suffix just as for an
+                // explicit subject. A follow-up question cannot mask a completed change.
+                var implied = IMPLIED.matcher(clause);
+                if (!(question ? implied.lookingAt() : implied.matches())) continue;
             }
             var change = CHANGE.matcher(clause);
             int start = 0;

@@ -547,13 +547,25 @@ class QwenOmniSpeechProviderTest {
         }
     }
 
+    @Test void lateSuccessCannotCommitEarlierPcm() throws Exception {
+        checkLateReceipt(delta("content", "，车窗已打开"));
+    }
+
     @org.junit.jupiter.params.ParameterizedTest
-    @org.junit.jupiter.params.provider.ValueSource(strings = {"，车窗已打开", "，所有车窗均已关闭", "，车窗现在已经打开了", "audio", "implicit"})
-    void lateSuccessCannotCommitEarlierPcm(String text) throws Exception {
-        server.enqueue(sse(delta("content", "好的"), audio(new byte[24_000]), "audio".equals(text)
-                ? "{\"choices\":[{\"delta\":{\"audio\":{\"transcript\":\"车窗现已关闭\"}}}]}"
-                : "implicit".equals(text)
-                ? "{\"choices\":[{\"delta\":{\"audio\":{\"transcript\":\"已经关闭了\"}}}]}" : delta("content", text)));
+    @org.junit.jupiter.params.provider.ValueSource(strings = {"所有车窗均已关闭", "车窗现在已经打开了", "车窗现已关闭",
+            "已经关闭了", "车窗没有打开，而是已经关闭了您满意吗？", "车窗，已关闭您满意吗？"})
+    void independentTranscriptsCannotCommitEarlierPcm(String transcript) throws Exception {
+        checkLateReceipt("{\"choices\":[{\"delta\":{\"audio\":{\"transcript\":\"" + transcript + "\"}}}]}");
+    }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(strings = {"，所有车窗均已关闭", "，车窗现在已经打开了"})
+    void lateContentCannotCommitEarlierPcm(String text) throws Exception {
+        checkLateReceipt(delta("content", text));
+    }
+
+    private void checkLateReceipt(String frame) throws Exception {
+        server.enqueue(sse(delta("content", "好的"), audio(new byte[24_000]), frame));
         var leaked = new CopyOnWriteArrayList<String>();
         try (var model = provider((name, args) -> { throw new AssertionError("no tool execution"); })) {
             var result = model.process(new byte[]{1, 2}, context(), "current", new OnlineAudioSink() {
