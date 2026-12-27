@@ -14,33 +14,38 @@ TYPES = ("com.autovoice.safety.ContentRules", "com.autovoice.protocol.navigation
 
 def code_only(text):
     """Remove literals/comments, retaining code in nested Kotlin templates."""
-    tokens = re.compile(r'//|/\*|\*/|"""|"|\x27|\$\{|[{}]|\\.|\n')
     stack = ['code']
-    start = 0
+    tokens = {
+        'code': re.compile(r'//|/\*|"""|"|\x27|[{}]'),
+        '"': re.compile(r'\\.|\$\{|"'),
+        '"""': re.compile(r'\$\{|"""'),
+        "'": re.compile(r"\\.|'"),
+        '//': re.compile(r'\n'),
+        '/*': re.compile(r'/\*|\*/'),
+    }
     result = []
-    for token in tokens.finditer(text):
-        value, mode = token[0], stack[-1]
+    pos = 0
+    while match := tokens[stack[-1]].search(text, pos):
+        mode, value = stack[-1], match[0]
         if mode == 'code':
-            if value in ('//', '/*', '"""', '"', "'"):
-                result.append(text[start:token.start()])
+            result.append(text[pos:match.start()])
+            if value == '{':
+                if len(stack) > 1:
+                    stack.append('code')
+            elif value == '}':
+                if len(stack) > 1:
+                    stack.pop()
+            else:
                 stack.append(value)
-            elif len(stack) > 1 and value == '{':
-                stack.append('code')
-            elif len(stack) > 1 and value == '}':
-                stack.pop()
-                if stack[-1] != 'code':
-                    result.append(text[start:token.start()])
-        elif mode in ('"', '"""') and value == '${':
+        elif value == '${':
             stack.append('code')
-            start = token.end()
-        elif mode == '/*' and value == '/*':
+        elif value == '/*':
             stack.append('/*')
-        elif value == {'//': '\n', '/*': '*/'}.get(mode, mode):
+        elif not value.startswith('\\'):
             stack.pop()
-            if stack[-1] == 'code':
-                start = token.end()
+        pos = match.end()
     if stack[-1] == 'code':
-        result.append(text[start:])
+        result.append(text[pos:])
     return ' '.join(result)
 
 

@@ -30,6 +30,11 @@ class EvidenceTest(unittest.TestCase):
         self.assertTrue(source_types(r'package demo; val label = "a\"b"; val v = com.autovoice.safety.ContentRules.REFUSAL'))
         self.assertFalse(source_types('package demo\n// com.autovoice.safety.ContentRules.REFUSAL'))
 
+    def test_rawBackslashDoesNotEscapeTemplate(self):
+        suffix = r'C:\${com.autovoice.safety.ContentRules.REFUSAL}'
+        self.assertTrue(source_types('package demo; val x = """' + suffix + '"""'))
+        self.assertFalse(source_types('package demo; val x = "' + suffix + '"'))
+
     def test_rejectsMissingGuardRun(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp, 'test.xml')
