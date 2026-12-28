@@ -34,8 +34,15 @@ import static com.autovoice.server.evaluation.EvaluationTrace.JSON;
 final class EvaluationRunner {
     private final String build, token, manager, endpoint, key;
     private final OkHttpClient client;
+    private final BusinessToolAssembly.ReadSettings reads;
 
     EvaluationRunner(String build, String token, String manager, String endpoint, String key, OkHttpClient client) {
+        this(build, token, manager, endpoint, key, client, BusinessToolAssembly.ReadSettings.OFF);
+    }
+
+    EvaluationRunner(String build, String token, String manager, String endpoint, String key, OkHttpClient client,
+                     BusinessToolAssembly.ReadSettings reads) {
+        this.reads = reads;
         this.build = build;
         this.token = token;
         this.manager = manager.replaceAll("/+$","");
@@ -46,6 +53,7 @@ final class EvaluationRunner {
     }
 
     Result<JsonNode> run(Run<JsonNode> run) {
+        var gate = new EvaluationGate(System::nanoTime);
         var trace = new EvaluationTrace(run);
         Reply reply = null;
         try {
@@ -55,7 +63,7 @@ final class EvaluationRunner {
             }
             var clock = Clock.fixed(Instant.parse(run.clock()),ZoneOffset.UTC);
             var policy = JSON.convertValue(run.manifest().policy(),NavigationSearchPolicy.class);
-            try (var sources = new EvaluationSources(run,trace,client,manager,token);
+            try (var sources = new EvaluationSources(run,trace,client,manager,token,gate);
                  var registry = registry(run,sources,clock,policy)) {
                 registry.refresh();
                 if (!matches(registry,run.manifest())) {
@@ -65,7 +73,7 @@ final class EvaluationRunner {
                 var ctx = context(run,clock);
                 var navigation = registry.currentSnapshot().capability(NavigationCapability.Bound.class);
                 if (navigation.isPresent()) {
-                    ctx = navigation.get().enrichLocation(ctx,System.nanoTime()+TimeUnit.MILLISECONDS.toNanos(2500), StageGate.OPEN);
+                    ctx = navigation.get().enrichLocation(ctx,System.nanoTime()+TimeUnit.MILLISECONDS.toNanos(2500), gate);
                 }
                 boolean replay = "replay".equals(run.mode());
                 var http = client.newBuilder();
@@ -74,7 +82,7 @@ final class EvaluationRunner {
                 try (var runtime = new AgentExecutionRuntime();
                      var model = new DeepSeekLlmProvider(NavigationModelPolicy.INSTANCE, new GatewayModelTransport(http.build()),replay?"isolated":key,
                         replay?"https://model.invalid/":endpoint,(id,event)->{},
-                        trace.trace(BusinessToolAssembly.businessTools(registry)),
+                        trace.trace(BusinessToolAssembly.businessTools(registry, reads.policy(clock, replay))),
                         DeepSeekLlmProvider.DEFAULT_TOOL_LOOP_BUDGET_MS,null,null,runtime)) {
                     var payload = JSON.convertValue(run.context(),new TypeReference<Map<String,Object>>(){});
                     boolean requested = payload.get("capabilities") instanceof List<?> caps && caps.contains(NavigationWire.CAPABILITY);
@@ -86,14 +94,17 @@ final class EvaluationRunner {
                         ctx = ctx.withAttr(NavigationTurns.CONNECTION,new NavigationTurns.Connection(run.runId(),"evaluation",turns))
                                 .withAttr(NavigationTurns.INPUT,GatewayCodec.navigationInput("text_request",payload));
                     }
-                    var future = requested ? turns.complete(ctx,run.input(),"current",model) : model.chat(run.input(),ctx);
+                    var future = requested
+                            ? turns.complete(ctx,run.input(),"current",gate.bind(model),gate)
+                            : model.chat(run.input(),ctx,null,gate);
                     try {
-                        reply = future.get(25,TimeUnit.SECONDS);
+                        reply = future.get(gate.left(),TimeUnit.NANOSECONDS);
                         if (requested) {
                             trace.downlink(GatewayCodec.finalFrame(ctx,reply,"evaluation","current",
                                     Boolean.TRUE.equals(payload.get("streamed"))));
                         }
                     } finally {
+                        gate.close();
                         if (!future.isDone()) future.cancel(true);
                     }
                 } finally {
@@ -105,13 +116,13 @@ final class EvaluationRunner {
             Thread.currentThread().interrupt();
             trace.fail("cancelled");
         } catch (CancellationException cancelled) {
-            trace.fail("cancelled");
+            trace.fail(gate.expired() ? "timeout" : "cancelled");
         } catch (TimeoutException timeout) {
             trace.fail("timeout");
         } catch (ExecutionException execution) {
             Throwable cause = execution;
             while (cause.getCause()!=null && cause.getCause()!=cause) cause = cause.getCause();
-            trace.fail(cause instanceof TimeoutException || cause instanceof InterruptedIOException ? "timeout" :
+            trace.fail(gate.expired() || cause instanceof TimeoutException || cause instanceof InterruptedIOException ? "timeout" :
                     cause instanceof CancellationException || cause instanceof InterruptedException ? "cancelled" : "model_error");
         } catch (RuntimeException | java.io.IOException invalid) {
             trace.fail("invalid_run");
@@ -174,9 +185,19 @@ final class EvaluationRunner {
             public String fetchChatSystemPrompt() { return ""; }
             public PlatformConfig fetchPlatformConfig() {
                 if (!m.managedForRuntime()) return null;
+                var tools = new HashMap<String,Long>();
+                var revisions = new HashMap<String,Long>();
+                if ("observe".equals(reads.verification()) || "enforce".equals(reads.verification())) {
+                    catalog.forEach((id, source) -> revisions.put(id, source.revision()));
+                    for (var skill : m.skills()) for (var binding : skill.bindings()) {
+                        // An ambiguous revision must never select a parser or break the legacy path.
+                        tools.merge(binding.key(), binding.toolRevision(), (a, b) -> a.equals(b) ? a : -1L);
+                    }
+                    tools.values().removeIf(revision -> revision < 0);
+                }
                 return new PlatformConfig(m.releaseId(), m.releaseSeq(), m.contentHash(), "",
                         List.of(m.contentHash()), run.prompt(), "", m.sources(), m.chatSources(),
-                        m.skills(), m.routes(), m.grants(), List.of(), Map.of(), Map.of());
+                        m.skills(), m.routes(), m.grants(), List.of(), tools, revisions);
             }
         };
         var navigation = IsolatedNavigation.create(m.searchProvider(),policy,clock,sources::search,sources::map);

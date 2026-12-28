@@ -144,6 +144,11 @@ public final class SkillRequestAssembler {
         return "一次只能办理一件事，请先说明你要办理：" + String.join("、", labels) + "。";
     }
 
+    static Request selectRead(PlatformConfig platform, RuntimeManifest.Skill skill, Map<String, FunctionTool> available) {
+        return selected("llm", "", skill, platform.grants(), platform.sources(), available,
+                SkillRouter.Decision.business(skill.range(), skill.id(), "explicit_target"), SkillRouter.Context.EMPTY);
+    }
+
     private static Request selected(String scope, String base, RuntimeManifest.Skill skill,
                                     List<RuntimeManifest.SkillGrant> grants,
                                     List<RuntimeManifest.Source> sources,

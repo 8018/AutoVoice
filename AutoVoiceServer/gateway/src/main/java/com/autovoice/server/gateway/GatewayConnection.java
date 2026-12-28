@@ -202,6 +202,10 @@ final class GatewayConnection {
 
         void bindDeadline(TurnDeadline value) { deadline = value; }
         TurnDeadline deadline() { return deadline; }
+        @Override public java.util.OptionalLong remainingNanos() {
+            var bound = deadline;
+            return bound == null ? java.util.OptionalLong.empty() : java.util.OptionalLong.of(bound.remainingNanos());
+        }
 
         @Override public synchronized boolean active() {
             // The alarm may run late. A client-admitted document has its own lifetime.

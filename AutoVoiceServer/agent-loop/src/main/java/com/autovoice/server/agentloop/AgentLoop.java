@@ -19,7 +19,18 @@ public final class AgentLoop<M, R> {
         }
     }
 
+    public enum Step { PASS, CONTINUE, FINISH }
+    public record Review<R>(Step step, R reply) {
+        public static <R> Review<R> pass() { return new Review<>(Step.PASS, null); }
+        public static <R> Review<R> again() { return new Review<>(Step.CONTINUE, null); }
+        public static <R> Review<R> finish(R reply) { return new Review<>(Step.FINISH, java.util.Objects.requireNonNull(reply)); }
+    }
+
     public interface Adapter<M, R> {
+        /** CONTINUE requires the adapter to have prepared the next request. */
+        default Review<R> preflight(M message, List<AgentToolCall> calls) throws Exception { return Review.pass(); }
+        default Review<R> reviewAnswer(M message) throws Exception { return Review.pass(); }
+
         M callModel(int round, boolean toolsAllowed) throws Exception;
 
         /** Abort this request's transport only on its own deadline/interruption, never arbitration. */
@@ -84,7 +95,12 @@ public final class AgentLoop<M, R> {
             last = adapter.callModel(round, toolsAllowed);
             budget.check();
             List<AgentToolCall> calls = adapter.toolCalls(last);
-            if (calls.isEmpty()) return adapter.finish(last);
+            if (calls.isEmpty()) {
+                var review = adapter.reviewAnswer(last);
+                if (review.step() == Step.FINISH) return review.reply();
+                if (review.step() == Step.CONTINUE) continue;
+                return adapter.finish(last);
+            }
             if (!toolsAllowed) {
                 throw new IllegalStateException("model called a tool while tools are disabled");
             }
@@ -93,6 +109,9 @@ public final class AgentLoop<M, R> {
                 throw new java.util.concurrent.TimeoutException("agent tool budget exhausted");
             }
             gate.start(); // terminal tools can bypass the ordinary executor
+            var review = adapter.preflight(last, calls);
+            if (review.step() == Step.FINISH) return review.reply();
+            if (review.step() == Step.CONTINUE) continue;
             Optional<R> terminal = adapter.terminal(last, calls);
             if (terminal.isPresent()) return terminal.get();
             List<AgentToolResult> results = tools.execute(calls, budget, gate);

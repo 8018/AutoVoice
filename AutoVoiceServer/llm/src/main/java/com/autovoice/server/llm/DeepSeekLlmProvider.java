@@ -1,5 +1,6 @@
 package com.autovoice.server.llm;
 
+import com.autovoice.server.agentloop.ReadTurn;
 import com.autovoice.server.businesscatalog.ActionPolicy;
 import com.autovoice.server.contracts.invite.ProviderPricing;
 import com.autovoice.server.businesscatalog.SemanticPolicy;
@@ -477,6 +478,8 @@ public final class DeepSeekLlmProvider implements LlmProvider, AutoCloseable {
         var actions = ActionPolicy.forRequest(text, ctx, candidates);
         List<FunctionTool> requestToolSnapshot = actions.visible(candidates);
         AtomicInteger currentRound = new AtomicInteger();
+        java.util.function.Function<AgentToolCall,String> bind = call -> invocation == null
+                ? policy.bind(call,ctx,text) : invocation.arguments(call.name(), call.argumentsJson());
         List<ObjectNode> messages = new ArrayList<>();
         ObjectNode system = systemMessage(ctx, requestToolSnapshot, request.prompt());
         system.put("content", system.path("content").asText() + actions.promptConstraint());
@@ -486,6 +489,9 @@ public final class DeepSeekLlmProvider implements LlmProvider, AutoCloseable {
         TaskContext.appendMessages(ctx, (role, content) ->
                 messages.add(MAPPER.createObjectNode().put("role", role).put("content", content)));
         messages.add(userMessage(text));
+        var read = new ReadTurnAdapter(ReadTurn.from(request).orElse(null), requestToolSnapshot,
+                messages, policy, bind, gate, submittedAt, Math.min(requestBudgetMs, toolLoopBudgetMs),
+                outcome -> phase(recorder, utteranceId, "read_review", submittedAt, currentRound.get(), outcome));
         RequestToolExecutor requestTools = new RequestToolExecutor(
                 call -> {
                     policy.rejection(call.name(), requestToolSnapshot).ifPresent(reason -> {
@@ -495,11 +501,10 @@ public final class DeepSeekLlmProvider implements LlmProvider, AutoCloseable {
                     String outcome = "error";
                     try {
                         var trace = policy.trace(call,recorder,utteranceId,text);
-                        String arguments = invocation == null
-                                ? policy.bind(call,ctx,text)
-                                : invocation.arguments(call.name(), call.argumentsJson());
+                        String arguments = read.arguments(call);
                         ContentSafety.requireAllowed("bound-arguments", arguments);
                         gate.start();
+                        read.dispatch(call);
                         String value = runTool(request.executor(), call.id(), call.name(), arguments,
                                 new ToolCallTrace.Scoped(trace, gate));
                         ContentSafety.requireAllowed("tool-result", value);
@@ -516,9 +521,10 @@ public final class DeepSeekLlmProvider implements LlmProvider, AutoCloseable {
                 },
                 (call, error) -> {
                     ContentSafety.requireAllowed("tool-error", error.getMessage());
+                    read.failure(call, error);
                     return SpeakTexts.TOOL_UNAVAILABLE;
                 },
-                com.autovoice.server.agentloop.ToolExecutionPolicy.declared(requestToolSnapshot),
+                read.executionPolicy(),
                 agentRuntime);
         long remainingMs = requestBudgetMs - elapsedMs(submittedAt);
         if (remainingMs <= 0 || Thread.currentThread().isInterrupted()) throw new ModelFailure(Failure.TIMEOUT);
@@ -533,10 +539,18 @@ public final class DeepSeekLlmProvider implements LlmProvider, AutoCloseable {
                     public JsonNode callModel(int round, boolean toolsAllowed) throws Exception {
                         List<FunctionTool> enabled = toolsAllowed ? requestToolSnapshot : List.of();
                         currentRound.set(round);
+                        if (read.enforce()) {
+                            enabled = read.begin(round, toolsAllowed);
+                            var prompt = systemMessage(ctx, enabled, request.prompt());
+                            prompt.put("content", prompt.path("content").asText() + actions.promptConstraint()
+                                    + "\n" + read.guidance());
+                            messages.set(0, prompt);
+                            if (enabled.isEmpty()) return MAPPER.createObjectNode();
+                        }
                         long started = System.nanoTime();
                         String outcome = "error";
                         try {
-                            JsonNode message = callChat(messages, enabled, activeCall, request.temperature(), gate);
+                            JsonNode message = callChat(messages, enabled, activeCall, request.temperature(), gate, read);
                             outcome = "ok";
                             return message;
                         } finally {
@@ -545,13 +559,22 @@ public final class DeepSeekLlmProvider implements LlmProvider, AutoCloseable {
                     }
 
                     @Override
-                    public List<AgentToolCall> toolCalls(JsonNode message) {
+                    public AgentLoop.Review<Reply> preflight(JsonNode message, List<AgentToolCall> calls) {
+                        return read.preflight(message, calls);
+                    }
+
+                    @Override public AgentLoop.Review<Reply> reviewAnswer(JsonNode message) {
+                        return read.review(message);
+                    }
+
+                    @Override public List<AgentToolCall> toolCalls(JsonNode message) {
                         return agentToolCalls(message.path("tool_calls"));
                     }
 
                     @Override
                     public java.util.Optional<Reply> terminal(JsonNode message, List<AgentToolCall> calls)
                             throws Exception {
+                        if (read.enforce()) return java.util.Optional.empty();
                         JsonNode raw = message.path("tool_calls");
                         if (invocation != null && calls.stream().anyMatch(c -> policy.ownsTerminal(c.name())))
                             return java.util.Optional.of(Reply.ofText(SpeakTexts.NO_CONFIRMED_DESTINATION));
@@ -566,6 +589,8 @@ public final class DeepSeekLlmProvider implements LlmProvider, AutoCloseable {
 
                     @Override
                     public java.util.Optional<Reply> terminalAfterTools(JsonNode message, List<AgentToolResult> results) {
+                        var verified = read.observe(results);
+                        if (read.enforce()) return verified;
                         var direct = invocation instanceof TerminalToolInvocation terminal ? terminal.terminal()
                                 : policy.afterTools(results, requestToolSnapshot);
                         if (direct.isPresent() || results.size() != 1 || results.getFirst().error()) return direct;
@@ -577,6 +602,10 @@ public final class DeepSeekLlmProvider implements LlmProvider, AutoCloseable {
 
                     @Override
                     public void appendToolResults(JsonNode message, List<AgentToolResult> results) {
+                        if (read.enforce()) {
+                            read.append(message, results);
+                            return;
+                        }
                         messages.add(assistantToolCallsMessage(message));
                         for (AgentToolResult result : results) {
                             messages.add(toolResultMessage(result.call().id(), result.content()));
@@ -596,6 +625,7 @@ public final class DeepSeekLlmProvider implements LlmProvider, AutoCloseable {
         try {
             // Also cover direct replies from invocation and policy hooks after non-terminal tools.
             Reply reply = loop.run();
+            if (read.enforce()) gate.start();
             if (!actions.permits(reply.intent())) throw new ModelFailure(Failure.UNSUPPORTED);
             return SemanticPolicy.bindLlm(actions.guard(reply), utteranceId);
         } catch (java.util.concurrent.CancellationException | LlmException | IOException e) {
@@ -654,13 +684,15 @@ public final class DeepSeekLlmProvider implements LlmProvider, AutoCloseable {
 
     /** 一次 LLM 调用：组装 messages + tools（空则不设 tools 字段），返回 choices[0].message。 */
     private JsonNode callChat(List<ObjectNode> messages, List<FunctionTool> tools,
-                              AtomicReference<Call> activeCall, Double temperature, StageGate gate) throws IOException {
+                              AtomicReference<Call> activeCall, Double temperature, StageGate gate, ReadTurnAdapter read) throws IOException {
         ObjectNode root = DeepSeekMessageSupport.buildChatRequestBody(model, temperature, messages, tools);
         byte[] encoded = gate.isMetered() ? DeepSeekPricing.encodeBody(root) : MAPPER.writeValueAsBytes(root);
         Call call = client.newCall(endpoint, BEARER_PREFIX + apiKey, encoded, CALL_TIMEOUT_MS);
+        if (!read.mayStartModel()) return MAPPER.createObjectNode();
         if (!gate.isMetered() && !gate.tryPaidStart()) throw new StageGate.Revoked();
         var ticket = !gate.isMetered() ? com.autovoice.server.contracts.AttemptTicket.FREE
                 : gate.reserve(DeepSeekPricing.quote(encoded.length));
+        if (!read.mayStartModel()) return MAPPER.createObjectNode();
         activeCall.set(call);
         if (Thread.currentThread().isInterrupted()) call.cancel();
         try (Response response = call.execute()) {

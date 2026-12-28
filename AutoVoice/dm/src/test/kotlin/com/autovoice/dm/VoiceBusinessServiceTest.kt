@@ -841,6 +841,62 @@ class VoiceBusinessServiceTest {
         service.close()
     }
 
+    @Test fun acceptedTextReadReplacesExistingTaskOnce() = runTest {
+        val ended = mutableListOf<TaskEnd>()
+        val port = object : FakeEngine() {
+            override fun reserveText(requestId: String, text: String) = TextSubmission.ACCEPTED
+            override fun commitText(requestId: String) = true
+        }
+        val service = service(RecordingOutput(), engine = port, scope = backgroundScope,
+            onTaskChanged = { _, end -> end?.let(ended::add) })
+        service.onWake(WakeEvent("wake", 1, "fixture"))
+        val navigation = service.taskPorts("navigation").open()
+        navigation.commit(navigation.stamp("origin-record"), "origin-record") {
+            TaskUpdate("context", InputExpectation("choice", 30_000))
+        }
+        val key = requireNotNull(service.activeTask).key
+        assertEquals(TextSubmission.ACCEPTED, service.submitText("杭州明天会下雨吗"))
+        val id = requireNotNull(service.conversation.snapshot.value.recordId)
+        service.onTurnResult(id, EngineResult.Cloud(TextReply("杭州明天小雨")))
+        assertEquals(listOf(key to TaskEndReason.REPLACED), ended.map { it.key to it.reason })
+        assertEquals(null, service.activeTask)
+        service.close()
+    }
+
+    @Test fun queryDoesNotClaimTaskSlot() = runTest {
+        val output = RecordingOutput()
+        val captions = mutableListOf<String>()
+        var changes = 0
+        val service = service(output, onReply = captions::add, onTaskChanged = { _, _ -> changes++ },
+            onExecute = { error("a read cannot execute a command") }, scope = backgroundScope)
+        service.onWake(WakeEvent("wake", 1, "weather"))
+        val record = service.conversation.beginCapture()
+        service.conversation.openCapture(record)
+        service.conversation.onInputFinalized(record)
+        val answer = "今天是十二月十五日，要查哪个城市的天气？"
+        service.onTurnResult(record, EngineResult.Cloud(TextReply(answer, asrText = "今天几号，明天会下雨吗")))
+        assertEquals(listOf(answer), captions)
+        assertEquals(listOf(record to answer), output.spoken)
+        assertEquals(0, changes)
+        service.close()
+    }
+
+    @Test fun shortReplyCannotCrossSession() = runTest {
+        val output = RecordingOutput()
+        val service = service(output, scope = backgroundScope, onExecute = { error("old answer adopted") })
+        service.onWake(WakeEvent("wake", 1, "old"))
+        val old = Capture("old-weather", 1)
+        service.onCapture(CaptureEvent.Started(old, false))
+        service.onCapture(CaptureEvent.Opened(old))
+        service.onAsrTurnEstablished(old.recordId, RecognitionSource.LOCAL)
+        service.onWake(WakeEvent("wake", 2, "new"))
+        val snapshot = service.conversation.snapshot.value
+        service.onTurnResult(old.recordId, EngineResult.Cloud(TextReply("杭州明天有小雨", asrText = "杭州")))
+        assertEquals(snapshot, service.conversation.snapshot.value)
+        assertTrue(output.spoken.isEmpty())
+        service.close()
+    }
+
     private fun service(
         output: RecordingOutput,
         onRecognized: (String?) -> Unit = {},

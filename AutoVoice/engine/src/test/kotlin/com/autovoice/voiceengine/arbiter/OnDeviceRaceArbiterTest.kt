@@ -49,6 +49,19 @@ class OnDeviceRaceArbiterTest {
         }
     }
 
+    @Test fun lateCloudAfterLocalWin() = runTest {
+        harness().use { h ->
+            h.arbiter.submitLocal("turn-1", nlu(windowIntent()))
+            h.scheduler.runCurrent()
+            assertTrue(h.winner() is EngineResult.Local)
+            h.scheduler.advanceTimeBy(CLOUD_WAIT_MS + 1)
+            repeat(2) { h.arbiter.submitCloud("turn-1", TextReply("今天十五号，杭州明天有小雨")) }
+            h.scheduler.runCurrent()
+            assertEquals(1, h.outputs.filterIsInstance<ArbitrationOutput.Winner>().size)
+            assertEquals(1, h.decisions.size)
+        }
+    }
+
     private fun normalIntent() = Intent(
         schemaVersion = "1.0", domain = "vehicle", intent = "power_on",
         slots = emptyMap(), confidence = 1.0, source = "rule.nlu",

@@ -1,4 +1,5 @@
 package com.autovoice.server.evaluation;
+import com.autovoice.server.agentloop.ReadTurn;
 import com.autovoice.server.contracts.tools.ToolExecutor;
 import com.autovoice.server.contracts.tools.ToolExecutionTraits;
 import com.autovoice.server.contracts.tools.ToolCallTrace;
@@ -115,7 +116,9 @@ final class EvaluationTrace {
                             }
                         }
                     };
-                    return new Request(current.tools(),monitored,current.prompt(),() -> {
+                    var scoped = ReadTurn.from(current).<ToolExecutor>map(view ->
+                            new ReadTurn.Scoped(monitored, view)).orElse(monitored);
+                    return new Request(current.tools(),scoped,current.prompt(),() -> {
                         try { current.close(); }
                         finally { requestClosed.countDown(); }
                     }, current.temperature());

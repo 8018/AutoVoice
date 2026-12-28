@@ -74,6 +74,7 @@ public final class RequestToolExecutor {
         List<AgentToolCall> reads = new ArrayList<>();
         for (AgentToolCall call : calls) {
             if (enforceReadOnly && !policy.isReadOnly(call) && !policy.isApprovedOperation(call)) {
+                flush(reads, results, budget, gate);
                 results.add(rejected(call));
                 continue;
             }
@@ -196,10 +197,15 @@ public final class RequestToolExecutor {
     }
 
     private AgentToolResult failure(AgentToolCall call, Throwable error) {
-        for (Throwable cause = error; cause != null; cause = cause.getCause()) {
-            if (cause instanceof StageGate.Revoked revoked) throw revoked;
+        StageGate.Revoked.rethrow(error);
+        var seen = new java.util.IdentityHashMap<Throwable, Boolean>();
+        for (Throwable cause = error; cause != null && seen.put(cause, true) == null; cause = cause.getCause()) {
+            if (cause instanceof ContentSafetyPolicy.Blocked blocked) throw blocked;
+            if (cause instanceof java.util.concurrent.CancellationException cancel) throw cancel;
+            if (cause instanceof InterruptedException || cause instanceof java.util.concurrent.TimeoutException) {
+                throw new java.util.concurrent.CompletionException(cause);
+            }
         }
-        if (ContentSafetyPolicy.Blocked.causedBy(error)) throw new ContentSafetyPolicy.Blocked();
         return new AgentToolResult(call, errors.format(call, error), false, true);
     }
 }

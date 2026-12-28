@@ -85,4 +85,20 @@ final class TurnOutputPermitTest {
             assertTrue(permit.revoked().isDone());
         }
     }
+
+    @Test void revocationBeforeRetry() {
+        var now = new java.util.concurrent.atomic.AtomicLong(11);
+        var permit = new TurnOutputPermit("u", "s");
+        var operations = new GatewayConnection.Operations();
+        new GatewayConnection.Owner(null, permit, null, operations);
+        assertTrue(operations.remainingNanos().isEmpty());
+        operations.bindDeadline(new TurnDeadline(42, now::get));
+        assertEquals(31, operations.remainingNanos().orElseThrow());
+        now.set(40);
+        assertEquals(2, operations.remainingNanos().orElseThrow());
+        permit.revoke(TurnOutputPermit.RevocationReason.SUPERSEDED);
+        assertFalse(operations.tryPaidStart());
+        now.set(43);
+        assertEquals(0, operations.remainingNanos().orElseThrow());
+    }
 }

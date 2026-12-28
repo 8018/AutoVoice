@@ -2,6 +2,7 @@ package com.autovoice.server.skillmcp;
 
 import com.autovoice.server.contracts.invite.ProviderPricing;
 import com.autovoice.server.contracts.StageGate;
+import com.autovoice.server.agentloop.ReadTurn.FailureKind;
 import com.autovoice.server.contracts.tools.FunctionTool;
 import com.autovoice.server.contracts.tools.ToolExecutionTraits;
 import com.fasterxml.jackson.core.type.TypeReference;
@@ -216,11 +217,11 @@ public final class McpToolSession implements AutoCloseable {
                     MAPPER.convertValue(MAPPER.readTree(argumentsJson),
                             new TypeReference<Map<String, Object>>() {}));
         } catch (IOException e) {
-            throw new McpToolException("tool call arguments invalid: " + argumentsJson, e);
+            throw new McpToolException("tool call arguments invalid: " + argumentsJson, e, FailureKind.INVALID_ARGUMENT);
         } catch (IllegalArgumentException e) {
             // 合法 JSON 但非对象（如 [1,2]）：convertValue 转 Map 失败，
             // 给出干净错误文本而非 Jackson 内部消息
-            throw new McpToolException("tool call arguments must be a JSON object: " + argumentsJson, e);
+            throw new McpToolException("tool call arguments must be a JSON object: " + argumentsJson, e, FailureKind.INVALID_ARGUMENT);
         }
         if (caller != null) {
             if (isClosed() || !tools.containsKey(name)) throw new McpToolException("unavailable replay tool");
@@ -237,7 +238,7 @@ public final class McpToolSession implements AutoCloseable {
         } catch (RuntimeException e) {
             StageGate.Revoked.rethrow(e);
             // SDK 层调用失败（超时、传输中断等）也统一转 McpToolException：message 作为 tool_result 回 LLM
-            throw new McpToolException("tool " + name + " call failed");
+            throw new McpToolException("tool " + name + " call failed", null, failureKind(e));
         }
         String text = res.content() == null ? "" : res.content().stream()
                 .filter(TextContent.class::isInstance)
@@ -248,6 +249,25 @@ public final class McpToolSession implements AutoCloseable {
         }
         ticket.settle(ProviderPricing.fixed(ProviderPricing.MCP));
         return text;
+    }
+
+    static FailureKind failureKind(RuntimeException failure) {
+        StageGate.Revoked.rethrow(failure);
+        Throwable cause = failure;
+        FailureKind result = FailureKind.UNKNOWN;
+        for (int i = 0; cause != null && i < 16; i++, cause = cause.getCause()) {
+            if (cause instanceof com.autovoice.server.contracts.ContentSafetyPolicy.Blocked blocked) throw blocked;
+            if (cause instanceof java.util.concurrent.CancellationException cancelled) throw cancelled;
+            if (cause instanceof InterruptedException) {
+                Thread.currentThread().interrupt();
+                throw new java.util.concurrent.CancellationException("MCP interrupted");
+            }
+            if (cause instanceof McpToolException typed) result = FailureKind.valueOf(typed.kind());
+            else if (cause instanceof java.net.http.HttpTimeoutException
+                    || cause instanceof java.net.SocketTimeoutException
+                    || cause instanceof java.util.concurrent.TimeoutException) result = FailureKind.TRANSIENT;
+        }
+        return result;
     }
 
     private final java.util.concurrent.atomic.AtomicBoolean closed =

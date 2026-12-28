@@ -37,10 +37,12 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.mock.mockito.MockBean;
 import org.springframework.boot.test.web.server.LocalServerPort;
+import org.springframework.test.annotation.DirtiesContext;
 
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.TimeUnit;
@@ -48,7 +50,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 
 /**
  * 端到端：WS 说话 → ASR(假) → 真 DeepSeekLlmProvider(MockWebServer) 多轮循环
- * → 调 MCP 工具(MockWebServer 假 MCP) → 最终文本回复。验证 registry→注入→循环→执行全链。
+ * → 调 MCP 工具(本地假 MCP) → 最终文本回复。验证 registry→注入→循环→执行全链。
  *
  * <p>真 provider 装配：@MockBean LlmProvider 的 stub 用 thenAnswer 委托容器外手工构造的
  * DeepSeekLlmProvider（MockWebServer 端点 + 容器内真实 McpSkillRegistry 的工具列表/执行路由）；
@@ -60,6 +62,7 @@ import java.util.concurrent.atomic.AtomicInteger;
         "autovoice.skill-manager.service-token=t",
         "autovoice.skill-manager.poll-ms=600000",
         "autovoice.telemetry.db-path=${java.io.tmpdir}/mcp-e2e-${random.uuid}.db"})
+@DirtiesContext(classMode = DirtiesContext.ClassMode.AFTER_EACH_TEST_METHOD)
 class McpEndToEndGatewayTest {
 
     private static final ObjectMapper MAPPER = new ObjectMapper();
@@ -83,7 +86,7 @@ class McpEndToEndGatewayTest {
 
     private DeepSeekLlmProvider realProvider;
     MockWebServer llmServer;
-    MockWebServer mcpServer;
+    private McpTestEndpoint mcpServer;
     /** 假 MCP 的 tools/call 计数（断言 MCP 工具真被执行）。 */
     AtomicInteger toolCallCount = new AtomicInteger();
 
@@ -94,62 +97,38 @@ class McpEndToEndGatewayTest {
 
         // 假 MCP server（initialize / notifications/initialized / tools/list / tools/call；
         // GET=SSE 探测 405 回退纯 POST、DELETE=会话关闭确认——与 skill-mcp FakeMcpServer 同形）
-        mcpServer = new MockWebServer();
-        mcpServer.setDispatcher(new Dispatcher() {
-            @Override
-            public MockResponse dispatch(RecordedRequest request) {
-                if ("GET".equals(request.getMethod())) {
-                    return new MockResponse().setResponseCode(405).setBody("");
+        mcpServer = new McpTestEndpoint(Set.of("/mcp"), (exchange, req) -> {
+            String method = req.path("method").asText("");
+            ObjectNode result = MAPPER.createObjectNode();
+            String session = exchange.getRequestHeaders().getFirst("MCP-Session-Id");
+            switch (method) {
+                case "initialize" -> {
+                    String version = exchange.getRequestHeaders().getFirst("MCP-Protocol-Version");
+                    result.put("protocolVersion", version == null ? "2025-11-25" : version);
+                    result.putObject("capabilities").putObject("tools");
+                    result.putObject("serverInfo").put("name", "fake").put("version", "1.0");
+                    session = "sess-1";
                 }
-                if ("DELETE".equals(request.getMethod())) {
-                    return new MockResponse().setResponseCode(200).setBody("");
+                case "notifications/initialized" -> {
+                    exchange.sendResponseHeaders(202, -1);
+                    return;
                 }
-                try {
-                    JsonNode req = MAPPER.readTree(request.getBody().readUtf8());
-                    String method = req.path("method").asText("");
-                    JsonNode id = req.path("id");
-                    ObjectNode result = MAPPER.createObjectNode();
-                    MockResponse resp = new MockResponse().setHeader("Content-Type", "application/json");
-                    if (request.getHeader("MCP-Session-Id") != null) {
-                        resp = resp.setHeader("MCP-Session-Id", request.getHeader("MCP-Session-Id"));
-                    }
-                    if ("initialize".equals(method)) {
-                        result.put("protocolVersion", request.getHeader("MCP-Protocol-Version") == null
-                                ? "2025-11-25" : request.getHeader("MCP-Protocol-Version"));
-                        // SDK 要求服务端声明 tools 能力，否则 listTools 直接抛
-                        // "Server does not provide tools capability"
-                        result.putObject("capabilities").putObject("tools");
-                        ObjectNode info = result.putObject("serverInfo");
-                        info.put("name", "fake");
-                        info.put("version", "1.0");
-                        return resp.setHeader("MCP-Session-Id", "sess-1")
-                                .setBody(rpc(id, result).toString());
-                    }
-                    if ("notifications/initialized".equals(method)) {
-                        return new MockResponse().setResponseCode(202);
-                    }
-                    if ("tools/list".equals(method)) {
-                        ArrayNode tools = result.putArray("tools");
-                        tools.addObject().put("name", "poi_search").put("description", "搜索兴趣点")
-                                .set("inputSchema", MAPPER.readTree(
-                                        "{\"type\":\"object\",\"properties\":{\"query\":{\"type\":\"string\"}}}"));
-                        return resp.setBody(rpc(id, result).toString());
-                    }
-                    if ("tools/call".equals(method)) {
-                        toolCallCount.incrementAndGet();
-                        ArrayNode content = result.putArray("content");
-                        content.addObject().put("type", "text").put("text", "找到 1 个结果：西湖");
-                        result.put("isError", false);
-                        return resp.setBody(rpc(id, result).toString());
-                    }
-                    result.put("error", "unknown method: " + method);
-                    return resp.setBody(rpc(id, result).toString());
-                } catch (Exception e) {
-                    throw new RuntimeException(e);
+                case "tools/list" -> {
+                    ArrayNode tools = result.putArray("tools");
+                    tools.addObject().put("name", "poi_search").put("description", "搜索兴趣点")
+                            .set("inputSchema", MAPPER.readTree(
+                                    "{\"type\":\"object\",\"properties\":{\"query\":{\"type\":\"string\"}}}"));
                 }
+                case "tools/call" -> {
+                    toolCallCount.incrementAndGet();
+                    ArrayNode content = result.putArray("content");
+                    content.addObject().put("type", "text").put("text", "找到 1 个结果：西湖");
+                    result.put("isError", false);
+                }
+                default -> result.put("error", "unknown method: " + method);
             }
+            McpTestEndpoint.reply(exchange, session, req, result);
         });
-        mcpServer.start();
 
         // 假 LLM：第 1 次（带 tools）调 poi_search，第 2 次最终文本
         llmServer = new MockWebServer();
@@ -176,7 +155,7 @@ class McpEndToEndGatewayTest {
         llmServer.start();
 
         when(platform.fetchEnabled()).thenReturn(List.of(new SkillConfig(
-                "amap-maps", "高德地图", "导航", mcpServer.url("/mcp").toString(),
+                "amap-maps", "高德地图", "导航", mcpServer.url("/mcp"),
                 "", "", "[{\"name\":\"poi_search\",\"enabled\":true,\"readOnly\":true}]", true, 1L)));
 
         // 同步 refresh 填充真 registry 会话快照：没有这一步 callTool("poi_search") 抛
@@ -194,9 +173,11 @@ class McpEndToEndGatewayTest {
 
     @AfterEach
     void tearDown() throws Exception {
-        if (realProvider != null) realProvider.close();
-        llmServer.shutdown();
-        mcpServer.shutdown();
+        try (var endpoint = mcpServer; var model = llmServer) {
+            if (realProvider != null) realProvider.close();
+            registry.close();
+            if (endpoint != null) endpoint.awaitDeletes("/mcp:sess-1");
+        }
     }
 
     @Test
@@ -256,6 +237,17 @@ class McpEndToEndGatewayTest {
             assertTrue(untilReply.stream().noneMatch(m -> "error".equals(m.get("type"))),
                     "全流程不应收到 error: " + untilReply);
 
+            // Wait through the post-reply delivery window as well as inspecting the first reply.
+            String extra;
+            while ((extra = inbox.poll(250, TimeUnit.MILLISECONDS)) != null) {
+                if (extra.startsWith("__transport_failure__:")) fail(extra);
+                untilReply.add(GatewayCodec.decode(extra));
+            }
+            assertOneDelivery(untilReply);
+            var duplicate = new ArrayList<>(untilReply);
+            duplicate.add(reply);
+            assertThrows(AssertionError.class, () -> assertOneDelivery(duplicate));
+
             // decision：LLM 胜出（reason=llm_reply，先于 reply）
             List<Map<String, Object>> decisions = untilReply.stream()
                     .filter(m -> "decision".equals(m.get("type")))
@@ -279,6 +271,12 @@ class McpEndToEndGatewayTest {
             ws.close(1000, "test done");
             wsClient.dispatcher().executorService().shutdown();
         }
+    }
+
+    private static void assertOneDelivery(List<Map<String, Object>> frames) {
+        assertEquals(1, frames.stream().filter(m -> "decision".equals(m.get("type"))).count());
+        assertEquals(1, frames.stream().filter(m -> "reply".equals(m.get("type"))).count());
+        assertTrue(frames.stream().filter(m -> "pending".equals(m.get("type"))).count() <= 1);
     }
 
     private String wsUrl() {
@@ -309,14 +307,5 @@ class McpEndToEndGatewayTest {
     @SuppressWarnings("unchecked")
     private static Map<String, Object> payload(Map<String, Object> msg) {
         return (Map<String, Object>) msg.get("payload");
-    }
-
-    /** JSON-RPC 成功响应（回显请求 id：SDK 按 id 关联响应）。 */
-    private static ObjectNode rpc(JsonNode id, ObjectNode result) {
-        ObjectNode out = MAPPER.createObjectNode();
-        out.put("jsonrpc", "2.0");
-        out.set("id", id);
-        out.set("result", result);
-        return out;
     }
 }

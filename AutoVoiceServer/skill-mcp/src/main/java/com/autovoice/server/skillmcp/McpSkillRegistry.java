@@ -155,7 +155,8 @@ public final class McpSkillRegistry implements AutoCloseable {
         this.client = client;
         this.revocations = new CredentialRevocations(client.isEnabled() ? client.checkpoint() : null, System::nanoTime);
         this.revocationLoop = new SkillPlatformSyncLoop(15_000, this::refreshRevocations);
-        this.projector = new RequestToolProjector(injector, this::currentSnapshot, this::acquirePublication, this::dispatch);
+        this.projector = new RequestToolProjector(injector, this::currentSnapshot, this::acquirePublication,
+                this::dispatch, this::readAuthorized);
         this.promptStore = promptStore;
         this.chatPromptStore = chatPromptStore;
         this.syncLoop = new SkillPlatformSyncLoop(pollMs, this::refresh);
@@ -372,6 +373,19 @@ public final class McpSkillRegistry implements AutoCloseable {
         return projector.requestTools(scope, builtins, defaultPrompt, explicitSkill);
     }
 
+    public ToolProvider requestTools(String scope, List<FunctionTool> builtins, String defaultPrompt,
+                                     String explicitSkill, ReadPolicy policy) {
+        return projector.requestTools(scope, builtins, defaultPrompt, explicitSkill, policy);
+    }
+
+    private boolean readAuthorized(RegistrySnapshot pinned, ReadAccess access, ReadPolicy policy) {
+        var live = snapshot;
+        var session = pinned.sessions().get(access.source().id());
+        if (session == null || revocations.blocks(session.config()) || !access.matches(live, policy)) return false;
+        var actual = live.sessions().get(access.source().id());
+        return actual != null && session.config().equals(actual.config());
+    }
+
     public String callTool(String name, String args) { return callTool("llm", name, args); }
 
     public String callToolWithTrace(String name, String args, ToolCallTrace trace) {
@@ -503,7 +517,8 @@ public final class McpSkillRegistry implements AutoCloseable {
         } catch (McpToolException error) {
             throw error;
         } catch (ToolFailure error) {
-            throw new McpToolException(error.getMessage(), error);
+            throw new McpToolException(error.getMessage(), error,
+                    com.autovoice.server.agentloop.ReadTurn.FailureKind.valueOf(error.kind()));
         }
     }
 

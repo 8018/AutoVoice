@@ -1,4 +1,5 @@
 package com.autovoice.server.evaluation;
+import com.autovoice.server.agentloop.ReadTurn;
 import com.autovoice.server.contracts.tools.ToolExecutionTraits;
 import com.autovoice.server.contracts.tools.FunctionTool;
 
@@ -160,5 +161,50 @@ class PlatformEvaluationParityTest {
         var tools = new ArrayList<String>();
         modelEvent.data().path("tools").forEach(t -> tools.add(t.asText()));
         assertEquals(List.of("car_control"), tools);
+    }
+
+    @Test void tracedRequestPreservesViewTemperatureAndRelease() {
+        var run = ReactBaselineTest.script(ReactBaselineTest.RAIN,ReactBaselineTest.F0,List.of(),
+                ReactBaselineTest.message("回答"));
+        var trace = new EvaluationTrace(run);
+        var view = org.mockito.Mockito.mock(com.autovoice.server.agentloop.ReadTurn.class);
+        var count = new java.util.concurrent.atomic.AtomicInteger();
+        var provider = new com.autovoice.server.contracts.tools.ToolExecutor.ToolProvider() {
+            public List<FunctionTool> enabledTools() { return List.of(); }
+            @Override public Request open(com.autovoice.server.contracts.tools.ToolExecutor executor,
+                    java.util.function.Supplier<String> prompt, FunctionTool.ToolCapability.Invocation invocation,
+                    String input, SessionContext ctx) {
+                return new Request(enabledTools(),new ReadTurn.Scoped(executor,view),prompt.get(),count::incrementAndGet,0.0);
+            }
+        };
+        try (var wrapped = trace.trace(provider).open((n,a) -> "",() -> PROMPT)) {
+            assertSame(view,ReadTurn.from(wrapped).orElseThrow());
+            assertEquals(0.0,wrapped.temperature());
+            assertEquals(PROMPT,wrapped.prompt());
+            assertEquals(0,count.get());
+        }
+        assertEquals(1,count.get());
+    }
+
+    @Test void liveApprovalIsServerOwnedAndNeverImpliedByReplayOrDownstreamFlags() {
+        var env = new org.springframework.mock.env.MockEnvironment();
+        var clock = java.time.Clock.systemUTC();
+        var disabled = com.autovoice.server.app.BusinessToolAssembly.ReadSettings.from(env).policy(clock,false);
+        assertEquals("off",disabled.verification());
+        assertFalse(disabled.independentReads() || disabled.weekdayCondition());
+        env.setProperty("react.verification","enforce");
+        env.setProperty("react.weekday-condition","true");
+        var settings = com.autovoice.server.app.BusinessToolAssembly.ReadSettings.from(env);
+        assertFalse(settings.policy(clock,true).weekdayCondition());
+        assertTrue(settings.policy(clock,false).approved().isEmpty());
+        assertEquals(2,settings.policy(clock,true).approved().size());
+        env.setProperty("react.approved[0].id","approved");
+        env.setProperty("react.approved[0].revision","3");
+        env.setProperty("react.approved[0].tool","maps_weather");
+        env.setProperty("react.approved[0].tool-revision","2");
+        var live = com.autovoice.server.app.BusinessToolAssembly.ReadSettings.from(env).policy(clock,false);
+        assertEquals(live,com.autovoice.server.app.BusinessToolAssembly.ReadSettings.from(env).policy(clock,true));
+        assertEquals(Set.of(new com.autovoice.server.skillmcp.ReadPolicy.Source("approved",3,"maps_weather",2)),
+                live.approved());
     }
 }

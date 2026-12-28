@@ -11,8 +11,18 @@ import com.autovoice.server.contracts.tools.FunctionTool.ToolCapability;
 public interface ToolExecutor {
     /** Tool failure whose public message can be returned to the agent. */
     class ToolFailure extends RuntimeException {
-        public ToolFailure(String message) { super(message); }
-        public ToolFailure(String message, Throwable cause) { super(message, cause); }
+        private final String kind;
+        public ToolFailure(String message) { super(message); kind = "UNKNOWN"; }
+        public ToolFailure(String message, Throwable cause) { super(message, cause); kind = "UNKNOWN"; }
+        /** Only a trusted adapter may classify a failure. Never derive it from provider text. */
+        public ToolFailure(String message, Throwable cause, Enum<?> category) {
+            super(message, cause);
+            kind = switch (category.name()) {
+                case "INVALID_ARGUMENT", "DENIED", "TRANSIENT" -> category.name();
+                default -> "UNKNOWN";
+            };
+        }
+        public String kind() { return kind; }
     }
 
     String execute(String toolName, String argumentsJson);
