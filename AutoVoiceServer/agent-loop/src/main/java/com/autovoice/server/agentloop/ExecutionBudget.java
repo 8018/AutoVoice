@@ -44,6 +44,7 @@ public final class ExecutionBudget {
             throw error;
         } catch (ExecutionException error) {
             for (Throwable cause = error.getCause(); cause != null; cause = cause.getCause()) {
+                if (cause instanceof InterruptedException interrupted) throw interrupted;
                 if (cause instanceof TimeoutException timeout) {
                     try { cancel.run(); } catch (RuntimeException ignored) { }
                     throw timeout;

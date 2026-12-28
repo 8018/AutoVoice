@@ -8,6 +8,7 @@
 
 | 类别 | 阅读入口 | 仓库路径 |
 |---|---|---|
+| 验收标准 | [AgentLoop 增强现有 ReAct 验收标准](../qa/agent-loop-react-acceptance.md) | `docs/qa/agent-loop-react-acceptance.md` |
 | 验收用例 | [生产回归场景清单](../production-regression-scenarios.md) | `docs/production-regression-scenarios.md` |
 | 验收报告 | [飞飞长文本上屏 · 节点验证与放行表](../qa/long-text-typewriter-2026-12-15.md) | `docs/qa/long-text-typewriter-2026-12-15.md` |
 | 验收用例 | [导航统一验收手册](../qa/navigation-unification-acceptance.md) | `docs/qa/navigation-unification-acceptance.md` |

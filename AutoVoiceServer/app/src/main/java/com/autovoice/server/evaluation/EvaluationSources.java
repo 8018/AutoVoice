@@ -32,9 +32,11 @@ final class EvaluationSources implements AutoCloseable {
     private final OkHttpClient client;
     private final String manager;
     private final String token;
+    private final StageGate gate;
     private volatile boolean closed;
 
-    EvaluationSources(Run<JsonNode> run, EvaluationTrace trace, OkHttpClient client, String manager, String token) {
+    EvaluationSources(Run<JsonNode> run, EvaluationTrace trace, OkHttpClient client, String manager, String token, StageGate gate) {
+        this.gate = gate;
         this.run = run;
         this.trace = trace;
         this.client = client;
@@ -146,6 +148,7 @@ final class EvaluationSources implements AutoCloseable {
             active.add(call);
             try {
                 if (closed || Thread.currentThread().isInterrupted()) throw reject("cancelled");
+                gate.start();
                 try (var response = call.execute()) {
                     if (!response.isSuccessful() || response.body()==null) throw reject("read_denied");
                     return JSON.readValue(response.body().byteStream(),ReadResult.class);

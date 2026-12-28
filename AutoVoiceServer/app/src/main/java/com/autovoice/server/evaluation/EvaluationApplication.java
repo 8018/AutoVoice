@@ -22,6 +22,7 @@ public class EvaluationApplication implements EvaluationConfiguration {
         return new EvaluationRunner(SkillRuntimeController.installedBuild(), token,
                 environment.getProperty("AUTOVOICE_EVALUATION_MANAGER_URL", ""),
                 environment.getProperty("AUTOVOICE_EVALUATION_MODEL_URL", DeepSeekLlmProvider.DEFAULT_ENDPOINT),
-                environment.getProperty("AUTOVOICE_EVALUATION_MODEL_KEY", ""), new OkHttpClient());
+                environment.getProperty("AUTOVOICE_EVALUATION_MODEL_KEY", ""), new OkHttpClient(),
+                com.autovoice.server.app.BusinessToolAssembly.ReadSettings.from(environment));
     }
 }

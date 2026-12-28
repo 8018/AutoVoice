@@ -283,4 +283,54 @@ class RequestToolExecutorTest {
                 new AgentToolCall("3", "get_b", "{}")));
         assertEquals("123", order.toString());
     }
+
+    @Test void reverseCompletionAndRejectionPreserveOrder() {
+        var second = new CountDownLatch(1);
+        var executor = new RequestToolExecutor(call -> {
+            if ("first".equals(call.id())) assertTrue(second.await(3, TimeUnit.SECONDS));
+            else second.countDown();
+            return call.id();
+        }, (call, error) -> { throw new AssertionError(error); }, queries(), runtime);
+        var calls = List.of(new AgentToolCall("first", "maps_geo", "{}"),
+                new AgentToolCall("second", "maps_text_search", "{}"),
+                new AgentToolCall("third", "undeclared", "{}"));
+        var results = executor.execute(calls);
+        assertEquals(calls, results.stream().map(AgentToolResult::call).toList());
+        assertEquals("first", results.getFirst().content());
+        assertEquals("second", results.get(1).content());
+        assertTrue(results.getLast().error());
+    }
+
+    @Test void wrappedCancellationNeverBecomesToolFeedback() {
+        var cancel = new java.util.concurrent.CancellationException();
+        var executor = new RequestToolExecutor(call -> { throw new IllegalStateException(cancel); },
+                (call, error) -> "retry", queries(), runtime);
+        org.junit.jupiter.api.Assertions.assertSame(cancel, org.junit.jupiter.api.Assertions.assertThrows(
+                java.util.concurrent.CancellationException.class, () -> executor.execute(List.of(
+                        new AgentToolCall("first", "maps_geo", "{}")))));
+    }
+
+    @Test void queuedReadRechecksRevocationBeforePaidAttempt() throws Exception {
+        runtime.toolReads().setCorePoolSize(1);
+        runtime.toolReads().setMaximumPoolSize(1);
+        var open = new java.util.concurrent.atomic.AtomicBoolean(true);
+        var paid = new AtomicInteger();
+        var gate = new StageGate() {
+            public boolean tryStart() { return open.get(); }
+            public boolean tryPaidStart() {
+                if (!open.get()) return false;
+                paid.incrementAndGet();
+                return true;
+            }
+        };
+        var executor = new RequestToolExecutor(call -> {
+            if (!gate.tryPaidStart()) throw new StageGate.Revoked();
+            open.set(false);
+            return call.id();
+        }, (call,error) -> { throw new AssertionError(error); }, queries(), runtime);
+        org.junit.jupiter.api.Assertions.assertThrows(StageGate.Revoked.class, () -> executor.execute(List.of(
+                new AgentToolCall("first","maps_geo","{}"),
+                new AgentToolCall("queued","maps_text_search","{}")),null,gate));
+        assertEquals(1,runtime.submitToolRead(paid::get).get(3,TimeUnit.SECONDS));
+    }
 }

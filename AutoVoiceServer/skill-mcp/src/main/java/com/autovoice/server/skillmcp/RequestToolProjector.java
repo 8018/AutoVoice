@@ -31,13 +31,18 @@ final class RequestToolProjector {
     private final java.util.function.Supplier<RegistrySnapshot> currentSnapshot;
     private final java.util.function.Supplier<Publication> acquire;
     private final Dispatch dispatch;
+    interface Authorization {
+        boolean allows(RegistrySnapshot pinned, ReadAccess access, ReadPolicy policy);
+    }
+    private final Authorization authorization;
 
     RequestToolProjector(ToolInjector injector, java.util.function.Supplier<RegistrySnapshot> currentSnapshot,
-                         java.util.function.Supplier<Publication> acquire, Dispatch dispatch) {
+                         java.util.function.Supplier<Publication> acquire, Dispatch dispatch, Authorization authorization) {
         this.injector = injector;
         this.currentSnapshot = currentSnapshot;
         this.acquire = acquire;
         this.dispatch = dispatch;
+        this.authorization = authorization;
     }
 
     List<FunctionTool> specs(RegistrySnapshot current, String scope, Set<String> allowed) {
@@ -64,6 +69,11 @@ final class RequestToolProjector {
      */
     public ToolProvider requestTools(String scope, List<FunctionTool> builtins, String defaultPrompt,
                                      String explicitSkill) {
+        return requestTools(scope, builtins, defaultPrompt, explicitSkill, ReadPolicy.OFF);
+    }
+
+    ToolProvider requestTools(String scope, List<FunctionTool> builtins, String defaultPrompt,
+                              String explicitSkill, ReadPolicy policy) {
         if (!Set.of("llm", "chat").contains(scope)) throw new IllegalArgumentException("unknown scope");
         var fixed = List.copyOf(builtins);
         return new ToolProvider() {
@@ -177,6 +187,12 @@ final class RequestToolProjector {
                             allowed = Set.copyOf(assembled.allowedKeys());
                         }
                     }
+                    var read = policy.enabled() && current.managed() && "llm".equals(scope)
+                            ? readView(current, input, context, explicitSkill, invocation, decision, policy, visible) : null;
+                    if (read != null && !policy.observe()) {
+                        visible = read.tools();
+                        prompt = current.platform().businessPrompt();
+                    }
                     final String fixedPrompt = prompt == null ? (defaultPrompt == null ? "" : defaultPrompt) : prompt;
                     final Set<String> fixedAllowed = allowed;
                     final SkillRouter.Decision fixedDecision = decision;
@@ -184,11 +200,20 @@ final class RequestToolProjector {
                     final String fixedSkill = selectedSkill;
                     var executor = McpToolExecutor.traced((name, args, trace) -> {
                         try (var worker = lease.retain()) {
+                            if (read != null && !policy.observe()) {
+                                var access = read.owners().get(name);
+                                if (access == null || !read.turn().claim(name, args)) throw ReadAccess.denied();
+                                var gate = new ReadDispatchGate(trace.stages(), () -> read.turn().permits(name, args)
+                                        && authorization.allows(current, access, policy));
+                                return dispatch.execute(current, scope, name, args, new ToolCallTrace.Scoped(trace, gate),
+                                        invocation, Set.of(access.key()), access.skill().range(), access.skill().id());
+                            }
                             return dispatch.execute(current, scope, name, args, trace, invocation, fixedAllowed,
                                     fixedRange, fixedSkill);
                         }
                     });
-                    return new Request(visible, executor, fixedPrompt.isBlank() && defaultPrompt != null
+                    return new Request(visible, read == null ? executor :
+                            new com.autovoice.server.agentloop.ReadTurn.Scoped(executor, read.turn()), fixedPrompt.isBlank() && defaultPrompt != null
                             ? defaultPrompt : fixedPrompt, lease::close,
                             fixedDecision != null && "llm".equals(scope) ? 0.0 : null);
                 } catch (RuntimeException | Error e) {
@@ -197,6 +222,76 @@ final class RequestToolProjector {
                 }
             }
         };
+    }
+
+    private record ReadView(List<FunctionTool> tools, Map<String, ReadAccess> owners, VerifiedReadTurn turn) {}
+
+    private ReadView readView(RegistrySnapshot current, String input, SessionContext context, String explicitSkill,
+                              ToolCapability.Invocation invocation, SkillRouter.Decision decision, ReadPolicy policy,
+                              List<FunctionTool> original) {
+        if (explicitSkill != null && !explicitSkill.isBlank()
+                || invocation != null && invocation.requestedSystemTool().isPresent()) return null;
+        if (context != null) {
+            var attrs = context.attrs();
+            if (attrs.get("businessContext") != null || Boolean.TRUE.equals(attrs.get("reactInputRewritten"))
+                    || Boolean.TRUE.equals(attrs.get("chatEvent"))) return null;
+            for (String attr : List.of("explicitSkillId", "skillId", "explicitRange", "skillRange"))
+                if (!Objects.toString(attrs.get(attr), "").isBlank()) return null;
+        }
+        var p = current.platform();
+        var ctx = routeContext(current, input, context, explicitSkill);
+        var routes = SkillRoutingPolicy.fromManifest(p.skills(), p.routes());
+        // A short city after a combined clarification has no single previous range.
+        // The prior utterance can only narrow this request to a tool-free clarification.
+        if (policy.independentReads() && "no_match".equals(decision.reason()) && ctx.contextValid()
+                && ReadQuestionMatcher.cityOnly(input) && ReadQuestionMatcher.match(ctx.previousInput(), ctx, routes)
+                .filter(prior -> prior.dateOffset() >= 0 && prior.cities().isEmpty()
+                        && (prior.condition() == null || policy.weekdayCondition())).isPresent()) {
+            return withoutTools("请说完整问题，例如“查杭州明天的天气”。", policy);
+        }
+        var q = ReadQuestionMatcher.match(input, ctx, routes).orElse(null);
+        boolean scoped = q == null && !policy.observe();
+        if (scoped) q = ReadQuestionMatcher.dateWithoutWeather(input, ctx, routes, decision)
+                .or(() -> ReadQuestionMatcher.scopedWeather(input, ctx, routes, decision)).orElse(null);
+        if (q == null) {
+            String restriction = ReadQuestionMatcher.restriction(input, ctx, decision, policy);
+            return restriction == null ? null : withoutTools(restriction, policy);
+        }
+        if (q.condition() != null && !policy.weekdayCondition()) return null;
+        // If the pair cannot be bound, never fall back to an unconditional weather grant.
+        ReadView fallback = null;
+        if (q.dateOnly()) fallback = new ReadView(List.of(), Map.of(),
+                new VerifiedReadTurn(q, List.of(), policy.clock().instant(), false, ignored -> false));
+        else if (scoped) fallback = withoutTools("暂时无法查询指定城市的天气。", policy);
+        else if (q.condition() != null) fallback = withoutTools("暂时无法核实星期，是否要直接查天气？", policy);
+        boolean pair = q.dateOffset() >= 0 && !q.dateOnly();
+        if (pair) {
+            if (!policy.independentReads() || !("no_match".equals(decision.reason())
+                    || ReadQuestionMatcher.dateAndWeather(decision))) return fallback;
+        } else if (!scoped && !(decision.business() && "weather".equals(decision.range()) && "explicit_target".equals(decision.reason()))
+                && !(q.needsMetric() && "no_match".equals(decision.reason()))) return null;
+        var available = availableTools(current, "llm");
+        Map<String, ReadAccess> bindings = new LinkedHashMap<>();
+        var ranges = pair ? List.of("datetime", "weather") : List.of(q.dateOnly() ? "datetime" : "weather");
+        for (String range : ranges) {
+            var access = ReadAccess.bind(p, available, range, policy);
+            if (access == null || !access.matches(current, policy) || !authorization.allows(current, access, policy))
+                return fallback;
+            bindings.put(access.tool().name(), access);
+        }
+        var raw = bindings.values().stream().map(ReadAccess::tool).toList();
+        if (!injector.inject(raw).equals(raw) || original.stream().anyMatch(t ->
+                SelectorToolInjector.GET.equals(t.name()) || SelectorToolInjector.EXECUTE.equals(t.name()))) return fallback;
+        var tools = ToolSchemaCompactor.compact(raw);
+        var owners = Map.copyOf(bindings);
+        var turn = new VerifiedReadTurn(q, tools, policy.clock().instant(), policy.observe(),
+                name -> owners.containsKey(name) && authorization.allows(current, owners.get(name), policy));
+        return new ReadView(tools, owners, turn);
+    }
+
+    private static ReadView withoutTools(String reply, ReadPolicy policy) {
+        return new ReadView(List.of(), Map.of(), new VerifiedReadTurn(Questions.withoutTools(reply),
+                List.of(), policy.clock().instant(), false, ignored -> false));
     }
 
     private List<FunctionTool> applyInjector(RegistrySnapshot current, List<FunctionTool> selected) {

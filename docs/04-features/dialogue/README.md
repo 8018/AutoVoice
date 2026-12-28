@@ -6,6 +6,9 @@
 
 | 类别 | 阅读入口 | 仓库路径 |
 |---|---|---|
+| 评审方案 | [AgentLoop 增强现有 ReAct 的跨技能调用、结果判断与持续决策](../../03-architecture/agent-loop-orchestration-proposal.md) | `docs/03-architecture/agent-loop-orchestration-proposal.md` |
+| 实施计划 | [AgentLoop 增强现有 ReAct 实施方案](../../superpowers/plans/2026-12-28-agent-loop-react.md) | `docs/superpowers/plans/2026-12-28-agent-loop-react.md` |
+| 验收标准 | [AgentLoop 增强现有 ReAct 验收标准](../../qa/agent-loop-react-acceptance.md) | `docs/qa/agent-loop-react-acceptance.md` |
 | 实施计划 | [轮次生命周期与网关隔离开发计划](../../superpowers/plans/2026-12-20-turn-lifecycle/README.md) | `docs/superpowers/plans/2026-12-20-turn-lifecycle/README.md` |
 | 验收与验证 | [轮次生命周期测试与验收册](../../superpowers/plans/2026-12-20-turn-lifecycle/acceptance.md) | `docs/superpowers/plans/2026-12-20-turn-lifecycle/acceptance.md` |
 | 验收与验证 | [轮次生命周期端云测试契约](../../qa/turn-lifecycle-acceptance.md) | `docs/qa/turn-lifecycle-acceptance.md` |

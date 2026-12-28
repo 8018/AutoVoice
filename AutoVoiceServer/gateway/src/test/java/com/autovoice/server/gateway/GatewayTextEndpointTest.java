@@ -69,6 +69,20 @@ class GatewayTextEndpointTest {
         org.junit.jupiter.api.Assertions.assertNull(answer.audio());
     }
 
+    @Test void readAnswerIsOnePlainCandidateWithoutActionOrTask() {
+        var attempts = new java.util.concurrent.atomic.AtomicInteger();
+        var provider = new GatewayTextEndpoint((text, context, id) -> {
+            attempts.incrementAndGet();
+            return CompletableFuture.completedFuture(new OnlineSpeechResult(Reply.ofText("今天十五号，杭州明天有小雨"), ""));
+        });
+        var request = provider.validate(changed(payload(), "text", "今天几号，杭州明天会下雨吗"), session);
+        var answer = provider.process(request, session, new CompletableFuture<>());
+        assertEquals("今天十五号，杭州明天有小雨", answer.speakText());
+        assertEquals(null, answer.intent());
+        assertEquals(null, answer.dialogue());
+        assertEquals(1, attempts.get());
+    }
+
     private final SessionContext session = new SessionContext("session-1", "zh-CN", Map.of());
     private final GatewayTextEndpoint endpoint = new GatewayTextEndpoint((text, context, utteranceId) ->
             CompletableFuture.completedFuture(new OnlineSpeechResult(Reply.ofText(text), "")));

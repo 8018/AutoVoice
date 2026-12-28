@@ -175,4 +175,78 @@ class SkillRoutingPolicyTest {
         assertEquals(SkillRouter.Kind.BUSINESS, configured.kind());
         assertEquals("car_control", configured.range());
     }
+
+    @Test void twoQuestionsWithoutComma() {
+        for (String input : List.of("今天几号，杭州明天会下雨吗", "今天几号杭州明天会下雨吗", "今天几号？杭州明天会下雨吗？")) {
+            var q = ReadQuestionMatcher.match(input, SkillRouter.Context.EMPTY).orElseThrow();
+            assertEquals(new Questions(0, false, 1, List.of("杭州"), false, null), q);
+        }
+        assertEquals(new Questions(0, false, 1, List.of(), false, null),
+                ReadQuestionMatcher.match("今天几号，明天会下雨吗", SkillRouter.Context.EMPTY).orElseThrow());
+    }
+
+    @Test void quotedOrNegatedInputDoesNotExpandScope() {
+        for (String input : List.of("今天几号，不用查天气", "翻译‘今天几号，杭州明天会下雨吗’", "今天的新闻里提到天气预警了吗",
+                "导航到上海天气博物馆", "查天气再播新闻", "关窗再导航回家", "退出对话", "今天几号，杭州明天会下雨吗再播新闻",
+                "明天星期几，如果是工作日，再查杭州那天会不会下雨", "今天几号，别查杭州明天的天气", "杭州",
+                "明天星期几，如果是周三，再查杭州今天会不会下雨", "今天几号，如果下雨，再查杭州天气",
+                "今天几号，查那里明天天气", "今天几号，翻译杭州明天会下雨吗", "明天星期几，不是周三才查杭州天气")) {
+            assertTrue(ReadQuestionMatcher.match(input, SkillRouter.Context.EMPTY).isEmpty(), input);
+        }
+        for (var context : List.of(
+                new SkillRouter.Context("", "", "", false, "", true, false, null, null, List.of()),
+                new SkillRouter.Context("", "", "", false, "", false, true, null, null, List.of()),
+                new SkillRouter.Context("", "", "", false, "", false, false, "weather", null, List.of()),
+                new SkillRouter.Context("", "", "", false, "", false, false, null, "umbrella", List.of()),
+                new SkillRouter.Context("", "", "", false, "", false, false, null, null, List.of("weather")))) {
+            assertTrue(ReadQuestionMatcher.match("今天几号杭州明天会下雨吗", context).isEmpty());
+        }
+    }
+
+    @Test void activeRouteExclusionsAreCheckedOnEachFragment() {
+        for (String range : List.of("weather", "datetime")) {
+            var routes = List.of(new SkillRoutingPolicy.RouteMatcher(range, "fixture", "fixture",
+                    new SkillRouter.RoutingSpec(List.of(), List.of("杭州", "几号"), true)));
+            assertTrue(ReadQuestionMatcher.match("今天几号杭州明天会下雨吗", SkillRouter.Context.EMPTY, routes).isEmpty());
+        }
+    }
+
+    @Test void wednesdayOnlyAfterVerifiedDate() {
+        for (String input : List.of("明天星期几，如果是周三，再查杭州那天会不会下雨", "明天星期几？如果是星期三，再帮我查杭州那天会不会下雨。")) {
+            assertEquals(new Questions(1, true, 1, List.of("杭州"), false, java.time.DayOfWeek.WEDNESDAY),
+                    ReadQuestionMatcher.match(input, SkillRouter.Context.EMPTY).orElseThrow());
+        }
+    }
+
+    @Test void comparisonRespectsCustomRoutesAndAvailableRanges() {
+        String input = "杭州和苏州明天哪个更热？";
+        assertEquals(new Questions(-1,false,1,List.of("杭州","苏州"),false,null),
+                ReadQuestionMatcher.match(input,SkillRouter.Context.EMPTY).orElseThrow());
+        for (var ctx : List.of(
+                new SkillRouter.Context("", "", "", false, "", false, false, null, null, List.of("datetime")),
+                new SkillRouter.Context("", "", "", false, "", false, false, "weather", null, List.of()),
+                new SkillRouter.Context("", "", "", false, "", false, false, null, "umbrella", List.of()))) {
+            assertTrue(ReadQuestionMatcher.match(input,ctx).isEmpty());
+        }
+        for (var route : List.of(
+                new SkillRoutingPolicy.RouteMatcher("weather","w","天气",
+                        new SkillRouter.RoutingSpec(List.of("降水"), List.of(), true)),
+                new SkillRoutingPolicy.RouteMatcher("weather","w","天气",
+                        new SkillRouter.RoutingSpec(List.of(), List.of("杭州"), true)),
+                new SkillRoutingPolicy.RouteMatcher("food","f","美食",
+                        new SkillRouter.RoutingSpec(List.of("哪个"), List.of(), true)))) {
+            assertTrue(ReadQuestionMatcher.match(input,SkillRouter.Context.EMPTY,List.of(route)).isEmpty());
+        }
+    }
+
+    @Test void weatherOnlyRetainsCityMetricAndOffset() {
+        for (String input : List.of("明天杭州会下雨吗", "查杭州明天的天气", "杭州明天会下雨吗")) {
+            assertEquals(new Questions(-1, false, 1, List.of("杭州"), false, null),
+                    ReadQuestionMatcher.match(input, SkillRouter.Context.EMPTY).orElseThrow());
+        }
+        assertEquals(new Questions(-1, false, 1, List.of("苏州", "杭州"), true, null),
+                ReadQuestionMatcher.match("明天苏州和杭州哪儿更热，按最高温比", SkillRouter.Context.EMPTY).orElseThrow());
+        assertEquals(new Questions(-1, false, 1, List.of(), false, null),
+                ReadQuestionMatcher.match("明天会下雨吗", SkillRouter.Context.EMPTY).orElseThrow());
+    }
 }

@@ -9,9 +9,36 @@ import com.autovoice.server.contracts.tools.FunctionTool;
 import org.junit.jupiter.api.Test;
 
 import java.io.IOException;
+import com.autovoice.server.agentloop.ReadTurn.FailureKind;
 import java.util.Map;
 
 class McpToolSessionTest {
+
+    @Test void onlyTypedTimeoutIsRetryable() {
+        assertEquals(FailureKind.UNKNOWN.name(), new McpToolException("timeout").kind());
+        assertEquals(FailureKind.UNKNOWN, McpToolSession.failureKind(new RuntimeException("timeout 503")));
+        assertEquals(FailureKind.TRANSIENT, McpToolSession.failureKind(
+                new RuntimeException(new java.net.http.HttpTimeoutException("redacted"))));
+        assertEquals(FailureKind.TRANSIENT, McpToolSession.failureKind(
+                new RuntimeException(new java.net.SocketTimeoutException())));
+        assertEquals(FailureKind.DENIED, McpToolSession.failureKind(
+                new McpToolException("denied",null,FailureKind.DENIED)));
+        assertThrows(StageGate.Revoked.class, () -> McpToolSession.failureKind(
+                new RuntimeException(new StageGate.Revoked())));
+        assertThrows(com.autovoice.server.contracts.ContentSafetyPolicy.Blocked.class,
+                () -> McpToolSession.failureKind(new RuntimeException(
+                        new com.autovoice.server.contracts.ContentSafetyPolicy.Blocked())));
+    }
+
+    @Test void interruptionCannotBecomeARecoverableToolError() {
+        try {
+            assertThrows(java.util.concurrent.CancellationException.class, () ->
+                    McpToolSession.failureKind(new RuntimeException(new InterruptedException())));
+            assertTrue(Thread.currentThread().isInterrupted());
+        } finally {
+            Thread.interrupted();
+        }
+    }
 
     @Test void successfulMcpAttemptSettlesOneEstimatedCall() throws Exception {
         var receipts = new java.util.ArrayList<CostLedger.Amount>();
@@ -41,7 +68,8 @@ class McpToolSessionTest {
         };
         try (var fake = new FakeMcpServer();
              var session = McpToolSession.connect(new SkillConfig("a", "b", "c", fake.url(), "", "", "", true, 1L), 5000)) {
-            assertThrows(McpToolException.class, () -> session.callTool("poi_search", "[1]", gate));
+            assertEquals(FailureKind.INVALID_ARGUMENT.name(),
+                    assertThrows(McpToolException.class, () -> session.callTool("poi_search", "[1]", gate)).kind());
             assertEquals(0, attempts.get());
             session.callTool("poi_search", "{}", gate);
             assertThrows(com.autovoice.server.contracts.StageGate.Revoked.class,
@@ -129,6 +157,7 @@ class McpToolSessionTest {
             try (McpToolSession s = McpToolSession.connect(cfg, 5000)) {
                 McpToolException ex = assertThrows(McpToolException.class,
                         () -> s.callTool("poi_search", "{\"query\":\"西湖\"}"));
+                assertEquals(FailureKind.UNKNOWN.name(), ex.kind());
                 assertTrue(ex.getMessage().contains("poi_search"),
                         "message should mention tool name: " + ex.getMessage());
                 assertEquals(1, fake.callCount.get());
@@ -159,5 +188,26 @@ class McpToolSessionTest {
         SkillConfig cfg = new SkillConfig("amap-maps", "高德地图", "导航",
                 "http://127.0.0.1:1/mcp", "", "", "", true, 1L);
         assertThrows(IOException.class, () -> McpToolSession.connect(cfg, 1000));
+    }
+
+    @Test void grantRevokedDuringReservationCannotReachMcp() throws Exception {
+        var allowed = new java.util.concurrent.atomic.AtomicBoolean(true);
+        var count = new java.util.concurrent.atomic.AtomicInteger();
+        var delegate = new StageGate() {
+            public boolean tryStart() { return true; }
+            public AttemptTicket reserve(AttemptTicket.Reservation quote) {
+                count.incrementAndGet();
+                allowed.set(false);
+                return AttemptTicket.FREE;
+            }
+        };
+        var gate = new ReadDispatchGate(delegate, allowed::get);
+        try (var fake = new FakeMcpServer();
+             var session = McpToolSession.connect(new SkillConfig("a","b","c",fake.url(),"","","",true,1L),5000)) {
+            assertThrows(com.autovoice.server.contracts.tools.ToolExecutor.ToolFailure.class,
+                    () -> session.callTool("poi_search", "{}", gate));
+            assertEquals(1, count.get());
+            assertEquals(0, fake.callCount.get());
+        }
     }
 }

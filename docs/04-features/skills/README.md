@@ -6,6 +6,9 @@
 
 | 类别 | 阅读入口 | 仓库路径 |
 |---|---|---|
+| 评审方案 | [AgentLoop 增强现有 ReAct 的跨技能调用、结果判断与持续决策](../../03-architecture/agent-loop-orchestration-proposal.md) | `docs/03-architecture/agent-loop-orchestration-proposal.md` |
+| 实施计划 | [AgentLoop 增强现有 ReAct 实施方案](../../superpowers/plans/2026-12-28-agent-loop-react.md) | `docs/superpowers/plans/2026-12-28-agent-loop-react.md` |
+| 验收标准 | [AgentLoop 增强现有 ReAct 验收标准](../../qa/agent-loop-react-acceptance.md) | `docs/qa/agent-loop-react-acceptance.md` |
 | 架构与契约 | [模型与工具循环执行预算](../../agent-execution-budget.md) | `docs/agent-execution-budget.md` |
 | 验收用例 | [AutoVoice 业务文本回归用例](../../qa/skill-business-cases.md) | `docs/qa/skill-business-cases.md` |
 | 验收数据 | [skill-business-examples.json](../../qa/skill-business-examples.json) | `docs/qa/skill-business-examples.json` |

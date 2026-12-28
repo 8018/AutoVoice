@@ -10,6 +10,9 @@
 |---|---|---|
 | 架构验收 | [D1 至 D6 目标与回归矩阵](d1-d6-acceptance.md) | [原始解耦方案](architecture-guard-and-decoupling-plan.md) |
 | 架构设计 | [当前架构入口](../current-architecture.md) | `docs/current-architecture.md` |
+| 评审方案 | [AgentLoop 增强现有 ReAct 的跨技能调用、结果判断与持续决策](agent-loop-orchestration-proposal.md) | `docs/03-architecture/agent-loop-orchestration-proposal.md` |
+| 实施计划 | [AgentLoop 增强现有 ReAct 实施方案](../superpowers/plans/2026-12-28-agent-loop-react.md) | `docs/superpowers/plans/2026-12-28-agent-loop-react.md` |
+| 验收标准 | [AgentLoop 增强现有 ReAct 验收标准](../qa/agent-loop-react-acceptance.md) | `docs/qa/agent-loop-react-acceptance.md` |
 | 架构设计 | [客户端通信、TTS 与业务边界](../client-architecture-boundaries.md) | `docs/client-architecture-boundaries.md` |
 | 架构设计 | [对话事件顺序与采集资源归属](../conversation-event-order.md) | `docs/conversation-event-order.md` |
 | 架构设计 | [DM 与导航多轮对话架构方案](../dialogue-manager-task-architecture.md) | `docs/dialogue-manager-task-architecture.md` |

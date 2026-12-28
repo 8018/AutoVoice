@@ -176,6 +176,16 @@ public final class SkillRoutingPolicy {
         }
     }
 
+    // Only for a complete comparison parsed by the managed read pilot. Keep legacy routing unchanged.
+    static boolean allowsBuiltinComparison(String input, String normalized, Context ctx, List<RouteMatcher> matchers) {
+        var weather = effectiveMatchers(matchers).get(RANGE_WEATHER).routing();
+        return available(ctx, RANGE_WEATHER) && useBuiltin(input, weather) && !excluded(normalized, weather);
+    }
+
+    static boolean mentionsWeather(String text) {
+        return WEATHER.matcher(text).find();
+    }
+
     private static boolean useBuiltin(String clause, RoutingSpec routing) {
         return routing.keywords().isEmpty() && !excluded(clause, routing);
     }

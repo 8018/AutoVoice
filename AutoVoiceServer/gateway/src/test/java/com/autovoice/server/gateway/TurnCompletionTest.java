@@ -15,6 +15,24 @@ class TurnCompletionTest {
 
     @Test void replyClaimBeforeLateAlarmRevokesPermit() throws Exception { expireBeforeAlarm(true); }
 
+    @Test void lateReadCannotReopenDiscardedTurn() throws Exception {
+        var socket = new GatewayWriteOrderTest.Socket();
+        socket.release.countDown();
+        try (var gateway = GatewayWriteOrderTest.gateway()) {
+            gateway.afterConnectionEstablished(socket);
+            var st = gateway.handshake().connection(socket);
+            var ref = new TurnRef(st.epoch, "u", "s", null, 1);
+            var permit = new TurnOutputPermit("u", "s");
+            var token = new TurnCompletion(st, ref, permit, gateway.handshake().downlink(), true);
+            st.owners.put(ref, new GatewayConnection.Owner(null, permit, token, new GatewayConnection.Operations()));
+            token.discard();
+            token.result(out -> org.junit.jupiter.api.Assertions.fail("late candidate"));
+            token.result(out -> org.junit.jupiter.api.Assertions.fail("duplicate candidate"));
+            GatewayWriteOrderTest.awaitWrites(st.writer);
+            assertTrue(socket.frames.isEmpty());
+        }
+    }
+
     private void expireBeforeAlarm(boolean replaceReply) throws Exception {
         var socket = new GatewayWriteOrderTest.Socket();
         socket.release.countDown();

@@ -66,7 +66,9 @@ public final class ActionPolicy {
 
     /** A rewritten business fallback cannot supply new evidence to the model. */
     public static SessionContext modelContext(String original, String forwarded, SessionContext context) {
-        if (context == null || WindowCommand.from(original) == WindowCommand.from(forwarded)) return context;
+        if (context == null || java.util.Objects.equals(original, forwarded)) return context;
+        context = context.withAttr("reactInputRewritten", true);
+        if (WindowCommand.from(original) == WindowCommand.from(forwarded)) return context;
         var restricted = new Grants();
         restricted.leased = WindowCommand.NONE;
         return context.withAttr(GRANTS, restricted);

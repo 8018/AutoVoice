@@ -29,6 +29,12 @@ import java.util.List;
 public class BusinessBackendConfig {
     @org.springframework.beans.factory.annotation.Value("${autovoice.invite.enabled:false}")
     private boolean invited;
+    private BusinessToolAssembly.ReadSettings reads = BusinessToolAssembly.ReadSettings.OFF;
+
+    @org.springframework.beans.factory.annotation.Autowired
+    void readSettings(org.springframework.core.env.Environment environment) {
+        reads = BusinessToolAssembly.ReadSettings.from(environment);
+    }
 
     @Bean
     public AgentExecutionRuntime agentExecutionRuntime() {
@@ -72,7 +78,7 @@ public class BusinessBackendConfig {
             throw new IllegalArgumentException(
                     "unknown providers.llm: " + props.providers().llm() + " (deepseek)");
         }
-        ToolProvider businessTools = BusinessToolAssembly.businessTools(registry);
+        ToolProvider businessTools = BusinessToolAssembly.businessTools(registry, reads.policy(businessClock(), false));
         return new DeepSeekLlmProvider(NavigationModelPolicy.INSTANCE, new GatewayModelTransport(client), props.secrets().deepseekApiKey(),
                 DeepSeekLlmProvider.DEFAULT_ENDPOINT,
                 invited ? com.autovoice.server.contracts.invite.InviteRecorder.requireIdentity(recorder) : recorder,

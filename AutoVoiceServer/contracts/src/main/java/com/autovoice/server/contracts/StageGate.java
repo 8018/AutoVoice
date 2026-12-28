@@ -10,6 +10,9 @@ public interface StageGate {
 
     boolean tryStart();
 
+    /** Original gateway deadline, including queue time. This is not an admission. */
+    default java.util.OptionalLong remainingNanos() { return java.util.OptionalLong.empty(); }
+
     /** Acquire exactly once immediately before each actual paid attempt, including retries. */
     default boolean tryPaidStart() { return tryStart(); }
 

@@ -19,6 +19,15 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 
 class TaskCoordinatorTest {
+    @Test fun readingAnotherRecordCannotAdvanceNavigationVersion() {
+        val tasks = TaskCoordinator<String>()
+        val navigation = tasks.offer("session", "nav", "navigation", expectation, "选哪个")!!
+        tasks.stamp("read-only-question")
+        assertEquals(navigation, tasks.active)
+        assertEquals(1, tasks.active!!.key.ver)
+        assertEquals(2, tasks.advance(navigation.key) { "第二个" }!!.key.ver)
+    }
+
     private val expectation = InputExpectation("choice", 30_000)
 
     @Test fun `advance keeps session and origin while ver increases from one`() {

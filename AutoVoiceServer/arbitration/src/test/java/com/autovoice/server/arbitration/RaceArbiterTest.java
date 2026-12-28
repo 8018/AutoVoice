@@ -99,6 +99,19 @@ class RaceArbiterTest {
         return decision.join();
     }
 
+    @Test void readCandidateCannotExtendGraceOrDisplaceTraditionalWinner() {
+        var online = new CompletableFuture<Reply>();
+        var decision = arbiter.decide(offlineAt(100 + GRACE_MS - 1, hit("打开空调")), online, ctx, "read");
+        scheduler.advance(100);
+        assertTrue(online.complete(Reply.ofText("今天十五号，杭州明天有小雨")));
+        scheduler.advance(GRACE_MS - 1);
+        assertEquals("nlu_won", await(decision).reason());
+        assertFalse(online.complete(Reply.ofText("重复答复")));
+        scheduler.advance(SAFETY_MS);
+        assertEquals(1, log.size());
+        assertNoPendingTimers();
+    }
+
     private void assertNoPendingTimers() {
         assertEquals(0, scheduler.pendingTimers(), "winning must cancel every pending safety/grace timer");
     }
