@@ -56,14 +56,7 @@ public final class ProviderPricing {
     }
 
     public static void settleDeepSeek(AttemptTicket ticket, Usage usage) {
-        if (usage == null) return;
-        int input = usage.input();
-        int output = usage.output();
-        int hit = usage.cacheHit() == null ? 0 : usage.cacheHit();
-        if (input <= 0 || output < 0 || hit < 0 || hit > input
-                || (usage.cacheMiss() != null && usage.cacheMiss() != input - hit)
-                || (usage.total() != null && usage.total() != (long) input + output)) return;
-        long nanos = (input - hit) * 2000L + hit * 40L + output * 8000L;
-        ticket.settle(new Amount(nanos, input, output, 0, 0, 0, 1, hit));
+        Amount amount = UsagePricing.deepSeek(usage);
+        if (amount != null) ticket.settle(amount);
     }
 }

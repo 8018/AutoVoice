@@ -4,7 +4,6 @@ import com.autovoice.server.businesscatalog.speech.OnlineSpeechResult;
 
 import com.autovoice.server.businesscatalog.speech.OnlineSpeechProvider;
 import com.autovoice.server.contracts.*;
-import com.autovoice.server.nlu.NluService;
 import com.autovoice.server.session.SessionRegistry;
 import java.util.concurrent.*;
 import org.junit.jupiter.api.Test;
@@ -19,7 +18,7 @@ class GatewayDrainTest {
             }
         };
         return new VoiceGatewayHandler(provider, (text, ctx) -> Reply.ofText(text),
-                NluService.NONE, new SessionRegistry(), GatewayOptions.builder().drainTimeoutMs(timeout).build());
+                TurnRecognizer.NONE, new SessionRegistry(), GatewayOptions.builder().drainTimeoutMs(timeout).build());
     }
 
     private static void await(CountDownLatch latch) {

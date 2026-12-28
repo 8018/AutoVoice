@@ -24,7 +24,7 @@ import com.autovoice.server.gateway.GatewayOptions;
 import com.autovoice.server.gateway.VoiceGatewayHandler;
 import com.autovoice.server.llm.DeepSeekLlmProvider;
 import com.autovoice.server.navigationcap.NavigationSearchPolicy;
-import com.autovoice.server.nlu.NluService;
+import com.autovoice.server.gateway.TurnRecognizer;
 import com.autovoice.server.session.SessionRegistry;
 import com.autovoice.server.skillmcp.*;
 import com.fasterxml.jackson.databind.JsonNode;
@@ -132,7 +132,7 @@ final class NavigationReplayCapture {
                         throw new AssertionError("navigation must not open a realtime chat session");
                     } : null)
                     .authEnabled(true).authDevices(Map.of("fixture","test")).safetyTimeoutMs(6000).build();
-            try (var gateway = new VoiceGatewayHandler(online,mock(TtsProvider.class),NluService.NONE,sessions,options)) {
+            try (var gateway = new VoiceGatewayHandler(online,mock(TtsProvider.class),TurnRecognizer.NONE,sessions,options)) {
                 gateway.afterConnectionEstablished(session);
                 hello(gateway,session);
                 var hello = ready.get(2,TimeUnit.SECONDS);

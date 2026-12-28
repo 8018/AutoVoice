@@ -9,6 +9,7 @@ import java.net.URI;
 import java.security.SecureRandom;
 import java.time.Clock;
 import java.util.*;
+import java.util.function.Predicate;
 
 public final class InviteProofService implements VoiceAccess, UploadAccess {
     static final String BASE = "/api/invite/v1/";
@@ -17,7 +18,8 @@ public final class InviteProofService implements VoiceAccess, UploadAccess {
     private static final Set<String> UPLOAD_PATHS = Set.of("/api/telemetry/round", "/api/telemetry/events",
             "/api/telemetry/audio", "/api/v2/telemetry/ingest");
 
-    private final InviteStore store;
+    private final DeviceAccess devices;
+    private final CostLedger costs;
     private final Clock clock;
     private final String origin;
     private final SecureRandom random = new SecureRandom();
@@ -31,14 +33,15 @@ public final class InviteProofService implements VoiceAccess, UploadAccess {
     private record Grant(DeviceIdentity id, String scope) {}
     private static final class Counter { int count; }
 
-    public InviteProofService(InviteStore store, Clock clock, String publicOrigin) {
+    public InviteProofService(DeviceAccess devices, CostLedger costs, Clock clock, String publicOrigin) {
         URI uri = URI.create(publicOrigin);
         if (uri.getHost() == null || uri.getPort() == 443 || uri.getPort() == 0 || uri.getPort() > 65535
                 || !publicOrigin.equals("https://" + uri.getHost().toLowerCase(Locale.ROOT)
                 + (uri.getPort() < 0 ? "" : ":" + uri.getPort()))) {
             throw new IllegalArgumentException("Invalid invite origin");
         }
-        this.store = Objects.requireNonNull(store);
+        this.devices = Objects.requireNonNull(devices);
+        this.costs = Objects.requireNonNull(costs);
         this.clock = Objects.requireNonNull(clock);
         this.origin = publicOrigin;
     }
@@ -77,16 +80,16 @@ public final class InviteProofService implements VoiceAccess, UploadAccess {
             limit("key:" + jkt, 10, now);
             limit("installation:" + installationId.toLowerCase(Locale.ROOT), 10, now);
         }
-        DeviceIdentity id = store.activate(code, installationId, jkt, alias);
+        DeviceIdentity id = devices.activate(code, installationId, jkt, alias);
         return Map.of("deviceId", id.deviceId());
     }
 
     Map<String, Object> token(String deviceId, String scope, String dpop) {
         if (!VOICE.equals(scope) && !UPLOAD.equals(scope)) throw new InviteDenied("invalid_token");
         String jkt = verify(BASE + "token", dpop, null);
-        DeviceIdentity id = store.renew(deviceId, jkt);
+        DeviceIdentity id = devices.renew(deviceId, jkt);
         if (!id.deviceId().equals(deviceId) || !id.jkt().equals(jkt)) throw new InviteDenied("invalid_token");
-        checkActive(id);
+        checkActive(id, devices::active);
         String token = secret();
         synchronized (this) {
             tokens.put(token, new Grant(id, scope), clock.millis());
@@ -124,7 +127,7 @@ public final class InviteProofService implements VoiceAccess, UploadAccess {
         if (grant == null || !grant.scope.equals(scope) || !grant.id.jkt().equals(jkt)) {
             throw new InviteDenied("invalid_token");
         }
-        return checkActive(grant.id);
+        return checkActive(grant.id, devices::active);
     }
 
     private String verify(String path, String compact, String token) {
@@ -152,13 +155,13 @@ public final class InviteProofService implements VoiceAccess, UploadAccess {
             tickets.entries.remove(ticket);
         }
         if (id == null || !id.deviceId().equals(deviceId)) throw new InviteDenied("invalid_ticket");
-        return checkActive(id);
+        return checkActive(id, devices::active);
     }
 
-    private DeviceIdentity checkActive(DeviceIdentity id) {
+    private static DeviceIdentity checkActive(DeviceIdentity id, Predicate<DeviceIdentity> active) {
         boolean valid;
         try {
-            valid = active(id);
+            valid = active.test(id);
         } catch (RuntimeException unavailable) {
             throw new InviteDenied("service_unavailable");
         }
@@ -166,15 +169,15 @@ public final class InviteProofService implements VoiceAccess, UploadAccess {
         return id;
     }
 
-    @Override public boolean active(DeviceIdentity id) { return store.active(id); }
+    @Override public boolean active(DeviceIdentity id) { return devices.active(id); }
     @Override public boolean reserve(DeviceIdentity id, String attemptId, CostLedger.Quote quote) {
-        return store.reserve(id, attemptId, quote);
+        return costs.reserve(id, attemptId, quote);
     }
     @Override public void settle(String attemptId, CostLedger.Amount amount) {
-        store.settle(attemptId, amount);
+        costs.settle(attemptId, amount);
     }
     @Override public boolean charge(DeviceIdentity id, long voiceMillis, long modelUnits) {
-        return store.charge(id, voiceMillis, modelUnits);
+        return costs.charge(id, voiceMillis, modelUnits);
     }
 
     private String secret() {

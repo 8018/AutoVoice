@@ -15,6 +15,7 @@ import java.util.function.LongSupplier;
  */
 final class SkillPlatformReleaseCoordinator {
     private final ReleaseQueries queries;
+    private final ReleaseObservation observation;
     private final ReleaseWriter writer;
     private final ReleaseProjection projection;
     private final ReleaseTransitions transitions;
@@ -34,7 +35,8 @@ final class SkillPlatformReleaseCoordinator {
         this.queries = queries;
         this.manifests = manifests;
         this.legacy = legacy;
-        transitions = queries.transitions();
+        observation = queries.observation(ReleaseSnapshots.view(store));
+        transitions = observation.transitions();
         projection = new ReleaseProjection(store, manifests, legacy, clock);
         this.store = store;
         writer = new ReleaseWriter(store);
@@ -65,11 +67,11 @@ final class SkillPlatformReleaseCoordinator {
         if (!manifests.migrationAllowed() || runtime == null || seq <= 0 || prior == null || !"active".equals(prior.status())
                 || store.latestReleaseSeq() != seq || manifests.activeReleaseSeq() != seq || active == null
                 || !active.contentHash().equals(prior.contentHash())
-                || !queries.evidence().matches(prior, active) || queries.runtimePlatformConfig() == null) {
+                || !observation.evidence().matches(prior, active) || queries.runtimePlatformConfig() == null) {
             throw SkillPlatformRules.conflict("必须先核对当前生效版本");
         }
         var targets = prior.targets().stream().map(TargetView::instanceId).sorted().toList();
-        var before = legacy.transaction(() -> queries.baseline(prior));
+        var before = legacy.transaction(() -> observation.baseline(prior));
         var health = queries.release(seq).liveHealth();
         if (health == null || health.availableBuild().isEmpty() || !health.availableBuild().equals(expectedBuild))
             throw SkillPlatformRules.conflict("所有目标实例必须使用同一新构建，且保留原发布内容");
@@ -79,9 +81,9 @@ final class SkillPlatformReleaseCoordinator {
         var chat = manifests.promptForManifest(active, "chat");
         var manifest = ReleaseBuildEvidence.onBuild(active, expectedBuild, business, chat).withRelease(next, id);
         legacy.serializedTransaction(() -> {
-            if (!queries.publishable(seq) || !before.equals(queries.baseline(store.release(seq)))
+            if (!observation.publishable(seq) || !before.equals(observation.baseline(store.release(seq)))
                     || !active.equals(manifests.activeManifest())
-                    || new PublishedConnections(store).revoked(active))
+                    || new PublishedConnections(ReleaseSnapshots.view(store)).revoked(active))
                 throw SkillPlatformRules.conflict("发布基线已变化或凭据已撤销，请重新核对");
             manifests.storeManifestArtifacts(manifest, business, chat);
             projection.pinPrompts(manifest, active, null);
@@ -160,13 +162,13 @@ final class SkillPlatformReleaseCoordinator {
         var readiness = authorization.readiness();
         var watermarks = plan.watermarks();
         var key = request.idempotencyKey();
-        var connections = new PublishedConnections(store);
+        var connections = new PublishedConnections(ReleaseSnapshots.view(store));
         boolean replacing = connections.revoked(active);
         if (status == null || !(replacing ? "pending" : "active").equals(status.state())
                 || status.instances() == null || status.instances().isEmpty()) {
             throw SkillPlatformRules.conflict("目标实例未处于一致生效基线");
         }
-        var baseline = replacing ? new ReleaseBuildEvidence(store, manifests).recoveryBaseline(parent, candidate.manifest().buildSha()) : active;
+        var baseline = replacing ? new ReleaseBuildEvidence(ReleaseSnapshots.view(store)).recoveryBaseline(parent, candidate.manifest().buildSha()) : active;
         var targets = new TreeSet<String>();
         for (var receipt : status.instances()) {
             boolean valid = replacing
@@ -247,7 +249,7 @@ final class SkillPlatformReleaseCoordinator {
     }
 
     private RuntimeManifest confirmationParent(RuntimeManifest active, Candidate candidate) {
-        if (queries.publishable(active.releaseSeq())) return active;
+        if (observation.publishable(active.releaseSeq())) return active;
         if (candidate.changes().has("recoveryBuild") && store.latestReleaseSeq() > active.releaseSeq()
                 && active.releaseSeq() > 0) {
             var original = store.release(active.releaseSeq());
@@ -280,7 +282,7 @@ final class SkillPlatformReleaseCoordinator {
         if (candidate.changes().has("rollbackTo")
                 && (!candidates.rollbackCompatibility(candidate.manifest(), active).isEmpty()
                     || !candidate.dependency().path("connectionFingerprints").equals(JSON.valueToTree(
-                            new PublishedConnections(store).candidateFingerprints(candidate.manifest())))))
+                            new PublishedConnections(ReleaseSnapshots.view(store)).candidateFingerprints(candidate.manifest())))))
             throw SkillPlatformRules.conflict("回滚目标已不兼容，请重新核对");
         var readiness = evaluation.readiness(candidate);
         if (!readiness.ready()) {
@@ -292,13 +294,13 @@ final class SkillPlatformReleaseCoordinator {
     }
 
     boolean bookkeepingReleaseAllowed() {
-        return legacy.transaction(() -> queries.publishable(store.latestReleaseSeq()));
+        return legacy.transaction(() -> observation.publishable(store.latestReleaseSeq()));
     }
 
     ReleaseView refreshReceipts(long seq) {
         var before = legacy.transaction(() -> {
             var row = store.release(seq);
-            return row == null || seq != store.latestReleaseSeq() ? null : queries.baseline(row);
+            return row == null || seq != store.latestReleaseSeq() ? null : observation.baseline(row);
         });
         if (before == null) return store.release(seq);
         if ("active".equals(before.row().status())) return queries.release(seq);
@@ -307,12 +309,12 @@ final class SkillPlatformReleaseCoordinator {
         return legacy.serializedTransaction(() -> refreshReceiptsLocked(seq, before, status));
     }
 
-    private ReleaseView refreshReceiptsLocked(long seq, ReleaseQueries.Baseline before,
+    private ReleaseView refreshReceiptsLocked(long seq, ReleaseObservation.Baseline before,
                                                RuntimeManifestClient.Status status) {
         var current = store.release(seq);
         if (store.latestReleaseSeq() != seq) return current;
-        if ("active".equals(current.status()) || !before.equals(queries.baseline(current)))
-            return queries.reconcile(before, current, null);
+        if ("active".equals(current.status()) || !before.equals(observation.baseline(current)))
+            return queries.reconcile(observation, before, current, null);
         var members = before.members();
         var checked = transitions.pending(seq, members);
         var desired = checked.manifest();
@@ -343,7 +345,7 @@ final class SkillPlatformReleaseCoordinator {
                 .orElse(!anomalies.isEmpty())) {
             store.addReleaseEvent(seq, "anomaly", "", "", "", Map.of("anomalies", anomalies, "targets", states));
         }
-        return queries.observe(store.release(seq), members, health);
+        return observation.observe(store.release(seq), members, health);
     }
 
     ReleaseView retryRelease(long seq) {
@@ -358,12 +360,12 @@ final class SkillPlatformReleaseCoordinator {
         if (release == null) throw SkillPlatformRules.notFound("发布不存在");
         if ("active".equals(release.status())) {
             var desired = transitions.activation(release);
-            if (!queries.evidence().matches(release, desired)) projection.activate(release, desired);
+            if (!observation.evidence().matches(release, desired)) projection.activate(release, desired);
             else {
                 projection.repairPrompts(desired);
                 projection.projectConnections(desired);
             }
-            if (!queries.publishable(seq)) throw SkillPlatformRules.conflict("发布证据不完整");
+            if (!observation.publishable(seq)) throw SkillPlatformRules.conflict("发布证据不完整");
             return false;
         }
         if (store.latestReleaseSeq() != seq) throw SkillPlatformRules.conflict("只能重试当前期望发布");
@@ -385,9 +387,9 @@ final class SkillPlatformReleaseCoordinator {
         if (!ReleaseTransitions.canRecover(failed.status(), evidence))
             throw SkillPlatformRules.conflict("当前发布状态或实例证据不允许恢复");
         if (runtime == null) throw SkillPlatformRules.conflict("无法核实目标实例");
-        record Recovery(ReleaseQueries.Baseline before, ReleaseTransitions.Checked checked) {}
+        record Recovery(ReleaseObservation.Baseline before, ReleaseTransitions.Checked checked) {}
         var plan = legacy.transaction(() -> {
-            var before = queries.baseline(failed);
+            var before = observation.baseline(failed);
             return new Recovery(before, transitions.pending(failedSeq, before.members()));
         });
         var before = plan.before();
@@ -407,11 +409,11 @@ final class SkillPlatformReleaseCoordinator {
         var chatPrompt = manifests.publishedPrompt(predecessor, "chat").effective();
         var committed = legacy.serializedTransaction(() -> {
             var current = transitions.pending(failedSeq, members);
-            if (!current.equals(checked) || !before.equals(queries.baseline(current.release()))
+            if (!current.equals(checked) || !before.equals(observation.baseline(current.release()))
                     || !candidates.rollbackCompatibility(predecessor, predecessor).isEmpty())
                 throw SkillPlatformRules.conflict("恢复基线已变化");
             transitions.requireRecoverable(current, receipts);
-            if (new PublishedConnections(store).revoked(predecessor))
+            if (new PublishedConnections(ReleaseSnapshots.view(store)).revoked(predecessor))
                 throw SkillPlatformRules.conflict("前序连接凭据已撤销");
             var recoveryManifest = predecessor.withRelease(seq, releaseId);
             manifests.storeManifestArtifacts(recoveryManifest, businessPrompt, chatPrompt);

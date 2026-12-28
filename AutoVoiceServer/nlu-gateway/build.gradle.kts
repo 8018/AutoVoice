@@ -8,3 +8,4 @@ dependencies {
     testImplementation(libs.junit)
 }
 tasks.test { useJUnitPlatform() }
+apply(from = rootProject.file("../shared/resource-bundles.gradle"))

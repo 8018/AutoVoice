@@ -1,6 +1,7 @@
 package com.autovoice.server.gateway;
 
-import com.autovoice.server.businesscatalog.WindowCommand;
+import com.autovoice.server.businesscatalog.ActionPolicy;
+import com.autovoice.server.businesscatalog.PendingSpeech;
 import com.autovoice.server.safety.ContentSafety;
 
 import com.autovoice.server.arbitration.DecisionSink;
@@ -21,7 +22,6 @@ import com.autovoice.server.contracts.SessionContext;
 import com.autovoice.server.businesscatalog.SpeakTexts;
 import com.autovoice.server.contracts.telemetry.TelemetryRecorder;
 import com.autovoice.server.contracts.telemetry.TelemetryStages;
-import com.autovoice.server.nlu.NluService;
 
 import java.util.Map;
 import java.util.ArrayList;
@@ -48,7 +48,7 @@ public final class SegmentPipeline {
 
     private final OnlineSpeechProvider online;
     private final RaceArbiter arbiter;
-    private final NluService nlu;
+    private final TurnRecognizer nlu;
     private final DecisionSink sink;
     /** 链路事件记录器（Task 4 插桩：cloud_asr / cloud_arbiter_received|won|lost；禁用时 Noop）。 */
     private final TelemetryRecorder recorder;
@@ -59,7 +59,7 @@ public final class SegmentPipeline {
      * @param recorder     链路事件记录器（Task 4 起；telemetry 未启用时由装配层注入 Noop）
      */
     public SegmentPipeline(OnlineSpeechProvider online, RaceArbiter arbiter,
-                           NluService nlu, DecisionSink sink,
+                           TurnRecognizer nlu, DecisionSink sink,
                            TelemetryRecorder recorder) {
         this.online = online;
         this.arbiter = arbiter;
@@ -184,8 +184,10 @@ public final class SegmentPipeline {
                                 CompletableFuture<?> stopWaiting, CompletableFuture<String> transcript) {
         // The transcript may outlive the socket. Avoid retaining this pipeline and its provider.
         var recognizer = nlu;
+        SessionContext turn = streamingOnline == null ? ActionPolicy.beginTurn(ctx) : ctx;
+        var trustedInput = new java.util.concurrent.atomic.AtomicReference<>("");
         var nluF = transcript.thenCompose(text -> text.isBlank()
-                ? NluService.NONE.recognize(text) : recognizer.validated(utteranceId, text,
+                ? TurnRecognizer.NONE.validated(utteranceId, text, null) : recognizer.validated(utteranceId, text,
                 com.autovoice.server.contracts.TurnContext.from(ctx)));
         OnlineAsrSink fork = new OnlineAsrSink() {
             public void onTurnEstablished() { downstreamAsr.onTurnEstablished(); }
@@ -203,7 +205,7 @@ public final class SegmentPipeline {
             // ASR 事件旁路 audioGate/RaceArbiter；只让 NLU reply 与回答音频/文本受仲裁。
             onlineF = streamingOnline != null
                     ? streamingOnline
-                    : online.process(pcm, ctx, utteranceId, audioGate, fork);
+                    : online.process(pcm, turn, utteranceId, audioGate, fork);
         } catch (RuntimeException e) {
             audioGate.abort(e);
             recordOnlineStartFailure(utteranceId, onlineStart);
@@ -221,13 +223,15 @@ public final class SegmentPipeline {
             // Only a separately published final can authorize an action. The provider's
             // result may supply a fallback transcript for NLU, never its own permission.
             String input = transcript.state() == Future.State.SUCCESS ? transcript.resultNow() : "";
-            if (!WindowCommand.from(input).permitsOutput(value.reply().intent(), value.reply().speakText())) {
-                audioGate.abort(new IllegalArgumentException("unrequested window action"));
+            trustedInput.set(input);
+            var actions = ActionPolicy.current(input, turn);
+            if (!actions.permitsReply(value.reply()) || !audioGate.seal(actions, value.reply().intent())) {
+                audioGate.clarify();
                 transcript.complete("");
-                return new OnlineSpeechResult(Reply.ofText(WindowCommand.CLARIFICATION), input);
+                return new OnlineSpeechResult(Reply.ofText(ActionPolicy.CLARIFICATION), input);
             }
             transcript.complete(value.asrText());
-            return value;
+            return new OnlineSpeechResult(actions.guard(value.reply()), value.asrText());
         });
         try {
             CompletableFuture<ArbiterDecision> decisionFuture = arbiter.decide(
@@ -263,7 +267,18 @@ public final class SegmentPipeline {
             // RaceArbiter may release online after its finite nlu grace period even if
             // the nlu future is still pending. Mirror that decision in the chunk gate
             // so buffered audio cannot leak later, after a full fallback reply/connection close.
+            if (!OperationSink.active(downstreamAudio)) {
+                audioGate.reject();
+                return null;
+            }
+            if (!ActionPolicy.current(trustedInput.get(), turn).permitsReply(decision.reply()))
+                audioGate.clarify();
             audioGate.release();
+            if (audioGate.denied()) {
+                var clarification = new SegmentResult(ActionPolicy.CLARIFICATION, ActionPolicy.CLARIFICATION,
+                        null, trustedInput.get());
+                return audioGate.streamed() ? clarification.asStreamed() : clarification;
+            }
             OnlineSpeechResult onlineResult = checked.state() == Future.State.SUCCESS ? checked.resultNow() : null;
             recordOnlineSuccess(onlineResult, utteranceId, onlineStart, NavigationTurns.protects(ctx));
             // 仲裁过程事件（received/won/lost）由 RaceArbiter 经 eventSink 发出（B3），
@@ -399,6 +414,12 @@ public final class SegmentPipeline {
         private final List<Consumer<OnlineAudioSink>> buffered = new ArrayList<>();
         private State state = State.PENDING;
         private volatile boolean streamed;
+        private final PendingSpeech speech = new PendingSpeech();
+        private boolean sealed;
+        private boolean denied;
+        private Consumer<OnlineAudioSink> completion;
+        private boolean closedStream;
+        private String terminalSpeech;
 
         CloudAudioGate(CompletableFuture<Optional<NluHit>> nlu,
                        OnlineAudioSink downstream) {
@@ -423,8 +444,25 @@ public final class SegmentPipeline {
             }
         }
 
-        void release() {
+        synchronized boolean seal(ActionPolicy actions, Intent selected) {
+            sealed = true;
+            // A later action cannot legitimize a separately buffered model stream.
+            if (!speech.empty() && !ActionPolicy.NONE.permits(selected)) return false;
+            return !denied && speech.permits(terminalSpeech, null, actions);
+        }
+
+        synchronized void clarify() {
+            sealed = true;
+            denied = true;
+        }
+
+        synchronized boolean denied() { return denied; }
+
+        synchronized void release() {
             resolve(false);
+            if (state != State.RELEASED || !streamed || closedStream) return;
+            if (denied) downstream.onComplete(ActionPolicy.CLARIFICATION, null, "");
+            else if (completion != null) completion.accept(downstream);
         }
 
         synchronized void reject() {
@@ -459,7 +497,8 @@ public final class SegmentPipeline {
         }
 
         @Override
-        public void onStart(int sampleRate, int channels, String encoding) {
+        public synchronized void onStart(int sampleRate, int channels, String encoding) {
+            if (sealed) return;
             submit(sink -> {
                 streamed = true;
                 sink.onStart(sampleRate, channels, encoding);
@@ -467,14 +506,13 @@ public final class SegmentPipeline {
         }
 
         @Override
-        public void onChunk(byte[] pcm) {
-            byte[] snapshot = pcm.clone();
-            submit(sink -> sink.onChunk(snapshot));
+        public synchronized void onChunk(byte[] pcm) {
+            if (!sealed && state != State.REJECTED) speech.chunk(pcm);
         }
 
         @Override
-        public void onReplyText(String text, boolean isFinal) {
-            submit(sink -> sink.onReplyText(text, isFinal));
+        public synchronized void onReplyText(String text, boolean isFinal) {
+            if (!sealed && state != State.REJECTED) speech.text(text, isFinal);
         }
 
         @Override public void onDocument(String operation, String text) {
@@ -487,13 +525,19 @@ public final class SegmentPipeline {
         }
 
         @Override
-        public void onComplete(String speakText, Intent intent, String asrText) {
-            // A speech-to-speech callback bypasses final arbitration and cannot authorize
-            // vehicle windows. Business actions arrive in the checked result instead.
-            if (!WindowCommand.NONE.permitsOutput(intent, speakText)) {
-                submit(sink -> sink.onComplete(WindowCommand.CLARIFICATION, null, ""));
+        public synchronized void onComplete(String speakText, Intent intent, String asrText) {
+            if (sealed || state == State.REJECTED) return;
+            sealed = true;
+            denied = !speech.permits(speakText, intent);
+            if (denied) return; // Never retain rejected or oversized terminal content in a callback.
+            // An empty, independently checked end frame can close a stream even if
+            // the provider's future remains pending. A later cancellation cannot replace it.
+            terminalSpeech = speakText;
+            if (speech.empty() && intent == null) {
+                closedStream = true;
+                submit(sink -> sink.onComplete(speakText, null, asrText));
             } else {
-                submit(sink -> sink.onComplete(speakText, intent, asrText));
+                completion = sink -> speech.deliver(sink, speakText, intent, asrText);
             }
         }
 

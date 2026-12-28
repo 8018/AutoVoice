@@ -22,7 +22,6 @@ import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.TimeUnit;
-import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.locks.Condition;
 import java.util.concurrent.locks.ReentrantLock;
 import java.util.function.LongSupplier;
@@ -40,7 +39,7 @@ import java.util.function.LongSupplier;
  * rows, applies rollup deltas, derives navigation domain operations, upserts sessions and
  * health rows, commits, then calls the optional live publisher.</p>
  */
-public final class BatchIngestPipeline implements AutoCloseable {
+public final class BatchIngestPipeline implements TelemetryHttpPorts.Ingest, AutoCloseable {
 
     public static final int MAX_EVENTS_PER_SUBMIT = 512;
     public static final int QUEUE_CAPACITY = 8192;
@@ -67,7 +66,6 @@ public final class BatchIngestPipeline implements AutoCloseable {
     private final ReentrantLock stateLock = new ReentrantLock();
     private final Condition idleCondition = stateLock.newCondition();
     private final Thread writerThread;
-    private final AtomicBoolean storeClosed = new AtomicBoolean(false);
     /** Only the writer thread touches this map. */
     private final LinkedHashMap<String, String> pendingAudioPaths = new LinkedHashMap<>();
 
@@ -211,28 +209,37 @@ public final class BatchIngestPipeline implements AutoCloseable {
      */
     @Override
     public void close() {
+        TelemetryV2LivePublisher publisher;
         stateLock.lock();
         try {
             closing = true;
+            // Drain accepted work for durability, without starting new live notifications.
+            publisher = livePublisher;
+            livePublisher = null;
         } finally {
             stateLock.unlock();
+        }
+        if (publisher != null) {
+            try {
+                publisher.stopPublishing();
+            } catch (RuntimeException error) {
+                LOG.warn("telemetry live shutdown failed", error);
+            }
         }
         if (Thread.currentThread() == writerThread) {
             // The writer loop observes closing and exits (closing the store in its finally).
             return;
         }
-        joinWriter(30_000L);
-        if (writerThread.isAlive()) {
-            writerThread.interrupt();
-            joinWriter(5_000L);
+        // Preserve caller interruption without abandoning accepted writes.
+        boolean interrupted = false;
+        while (writerThread.isAlive()) {
+            try {
+                writerThread.join();
+            } catch (InterruptedException e) {
+                interrupted = true;
+            }
         }
-        closeStoreOnce();
-        stateLock.lock();
-        try {
-            idleCondition.signalAll();
-        } finally {
-            stateLock.unlock();
-        }
+        if (interrupted) Thread.currentThread().interrupt();
     }
 
     public boolean isClosing() {
@@ -367,7 +374,11 @@ public final class BatchIngestPipeline implements AutoCloseable {
             } finally {
                 stateLock.unlock();
             }
-            closeStoreOnce();
+            try {
+                store.close();
+            } catch (SQLException e) {
+                LOG.warn("telemetry v2 store close failed", e);
+            }
         }
     }
 
@@ -693,28 +704,11 @@ public final class BatchIngestPipeline implements AutoCloseable {
     private void publishTurns(List<String> turnIds) {
         if (turnIds == null || turnIds.isEmpty()) return;
         TelemetryV2LivePublisher publisher = this.livePublisher;
-        if (publisher == null) return;
+        if (closing || publisher == null) return;
         try {
             publisher.publishTurnIds(List.copyOf(turnIds));
         } catch (RuntimeException e) {
             LOG.warn("telemetry v2 live publisher failed for {} turns", turnIds.size(), e);
-        }
-    }
-
-    private void joinWriter(long timeoutMs) {
-        try {
-            writerThread.join(timeoutMs);
-        } catch (InterruptedException e) {
-            Thread.currentThread().interrupt();
-        }
-    }
-
-    private void closeStoreOnce() {
-        if (!storeClosed.compareAndSet(false, true)) return;
-        try {
-            store.close();
-        } catch (SQLException e) {
-            LOG.warn("telemetry v2 store close failed", e);
         }
     }
 

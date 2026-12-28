@@ -31,8 +31,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.unit.dp
-import com.autovoice.app.ui.AutoVoiceColors
-import com.autovoice.app.ui.CockpitCard
+import com.autovoice.app.theme.AutoVoiceColors
 import com.autovoice.voicecore.health.*
 
 internal fun componentName(id: String) = when (id) {

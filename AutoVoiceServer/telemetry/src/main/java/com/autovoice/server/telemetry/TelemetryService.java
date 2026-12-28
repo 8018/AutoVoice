@@ -47,7 +47,7 @@ import java.util.function.LongSupplier;
 @Component
 @ConditionalOnProperty(prefix = "autovoice.telemetry", name = "enabled",
         havingValue = "true", matchIfMissing = true)
-public class TelemetryService implements TelemetryRecorder, AutoCloseable {
+public class TelemetryService implements TelemetryRecorder, TelemetryHttpPorts.Legacy, AutoCloseable {
 
     /** 端侧轮次事件包（POST /api/telemetry/round body；聚合列由 service 从 events 推导）。 */
     public record DeviceRoundPayload(String utteranceId, String sessionId, String deviceId,
@@ -89,10 +89,12 @@ public class TelemetryService implements TelemetryRecorder, AutoCloseable {
         store.enableQualityReads();
         return new QualityQueryService(store, qualityTranscripts);
     }
+    private volatile Thread writerThread;
     private final ExecutorService writer = new ThreadPoolExecutor(
             1, 1, 0, TimeUnit.MILLISECONDS, new ArrayBlockingQueue<>(4_096), r -> {
                 Thread t = new Thread(r, "telemetry-writer");
                 t.setDaemon(true);
+                writerThread = t;
                 return t;
             }, new ThreadPoolExecutor.AbortPolicy());
     /** 已见 utteranceId（防并发下 record 重复建 round 骨架）。 */
@@ -272,7 +274,7 @@ public class TelemetryService implements TelemetryRecorder, AutoCloseable {
     }
 
     /** Persist a governance audit entry when v2 storage is enabled; harmless no-op otherwise. */
-    void auditAudio(String action, String deviceId, String turnId, String actorRole, String remoteAddr) {
+    public void auditAudio(String action, String deviceId, String turnId, String actorRole, String remoteAddr) {
         if (v2Pipeline == null) return;
         try {
             v2Pipeline.auditAudio(action, deviceId, turnId, actorRole, remoteAddr);
@@ -657,24 +659,27 @@ public class TelemetryService implements TelemetryRecorder, AutoCloseable {
         return b.array();
     }
 
-    /** Stop accepting writes, drain queued records, then detach all SSE listeners. */
+    /** Stop accepting writes and let both writers finish their accepted work. */
     @Override
     public void close() {
         if (!closed.compareAndSet(false, true)) return;
         listeners.clear();
         writer.shutdown();
+        boolean interrupted = Thread.interrupted();
         try {
-        if (!writer.awaitTermination(5, TimeUnit.SECONDS)) writer.shutdownNow();
-        } catch (InterruptedException error) {
-            writer.shutdownNow();
-            Thread.currentThread().interrupt();
-        }
-        if (v2Pipeline != null) {
-            try {
-                v2Pipeline.close();
-            } catch (RuntimeException e) {
-                LOG.warn("telemetry v2 pipeline close failed: {}", String.valueOf(e.getMessage()));
+            // A listener can close its own service. It cannot wait for its own executor.
+            while (Thread.currentThread() != writerThread && !writer.isTerminated()) {
+                try {
+                    writer.awaitTermination(Long.MAX_VALUE, TimeUnit.NANOSECONDS);
+                } catch (InterruptedException e) {
+                    interrupted = true;
+                }
             }
+            if (v2Pipeline != null) v2Pipeline.close();
+        } catch (RuntimeException e) {
+            LOG.warn("telemetry v2 pipeline close failed: {}", String.valueOf(e.getMessage()));
+        } finally {
+            if (interrupted) Thread.currentThread().interrupt();
         }
     }
 }

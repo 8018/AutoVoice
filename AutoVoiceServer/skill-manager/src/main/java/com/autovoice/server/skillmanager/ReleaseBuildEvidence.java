@@ -7,7 +7,7 @@ import java.io.IOException;
 import java.util.*;
 
 /** Verified build identities for initial alignment, live status and credential replacement. */
-record ReleaseBuildEvidence(SkillPlatformStore store, PlatformManifests manifests) {
+record ReleaseBuildEvidence(ReleaseReadView store) {
     /**
      * The initial baseline must carry the build and runtime parameters reported by the verified
      * gateway so that candidate manifests are comparable with instance receipts.
@@ -82,8 +82,8 @@ record ReleaseBuildEvidence(SkillPlatformStore store, PlatformManifests manifest
     }
 
     RuntimeManifest recoveryBaseline(RuntimeManifest active, String build) {
-        var business = manifests.promptForManifest(active, "business");
-        var chat = manifests.promptForManifest(active, "chat");
+        var business = store.promptForManifest(active, "business");
+        var chat = store.promptForManifest(active, "chat");
         var degraded = new PublishedConnections(store).withoutRevoked(active, business, chat);
         return onBuild(degraded, build, business, chat);
     }

@@ -14,6 +14,7 @@ import com.autovoice.server.businesscatalog.speech.OnlineAudioSink;
 import com.autovoice.server.gateway.SegmentPipeline;
 import com.autovoice.server.speechclassic.ClassicOnlineSpeechProvider;
 import com.autovoice.server.speechqwenomni.HybridBusinessChatSpeechProvider;
+import com.autovoice.server.speechqwenomni.BusinessSpeechDelegate;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import okhttp3.Call;
 import okhttp3.OkHttpClient;
@@ -172,7 +173,8 @@ public final class MeterIT implements AutoCloseable {
             }
         };
         classic = new ClassicOnlineSpeechProvider((pcm,c) -> "打开空调", measured);
-        hybrid = new HybridBusinessChatSpeechProvider((pcm,c) -> "打开空调", measured, classic);
+        hybrid = new HybridBusinessChatSpeechProvider((pcm,c) -> "打开空调",
+                BusinessSpeechDelegate.bind(classic, classic::completeBusinessText), classic);
     }
 
     public void close() throws Exception {
@@ -187,7 +189,7 @@ public final class MeterIT implements AutoCloseable {
 
     SegmentPipeline pipeline(Row row, OnlineSpeechProvider provider, long timeout) {
         return new SegmentPipeline(provider, new RaceArbiter(timeout, 450, timers, row::decision, row::record),
-                s -> CompletableFuture.completedFuture(row.hit ? Optional.of(new NluHit(s,
+                (turnId, s, turnContext) -> CompletableFuture.completedFuture(row.hit ? Optional.of(new NluHit(s,
                         Intent.of("1.0","climate","power_on",Map.of(),1.0,"rexuninlu",null))) : Optional.empty()),
                 row::decision, (id, entry) -> {});
     }

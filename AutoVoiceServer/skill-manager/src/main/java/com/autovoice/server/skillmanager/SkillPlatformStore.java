@@ -553,7 +553,6 @@ final class SkillPlatformStore {
     ReleaseView releaseByIdempotency(String key) { return releaseStore().releaseByIdempotency(key); }
     List<ReleaseView> releases() { return releaseStore().releases(); }
     long releaseWatermark() { return releaseStore().watermark(); }
-    record ReleaseWatermark(long sequence, long receiptVersion) {}
     ReleaseWatermark releaseWatermark(long seq) {
         store.requireTransaction();
         var releases = releaseStore();

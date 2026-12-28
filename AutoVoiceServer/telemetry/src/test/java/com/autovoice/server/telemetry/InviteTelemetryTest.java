@@ -96,8 +96,7 @@ class InviteTelemetryTest {
             assertNotNull(fact2);
             assertEquals("退下", fact2.asrLocal());
 
-            var broker = new LiveTailBroker();
-            var queryService = new TelemetryV2QueryService(props, broker, new ObjectMapper());
+            var queryService = new TelemetryV2QueryService(props, new ObjectMapper());
             try {
                 var adminDetail = queryService.detail(key1, true, true);
                 @SuppressWarnings("unchecked")
@@ -113,7 +112,6 @@ class InviteTelemetryTest {
                 assertEquals("[redacted]", viewerFact.get("replyText"));
             } finally {
                 queryService.closeSummaryRefresher();
-                broker.close();
             }
         }
     }

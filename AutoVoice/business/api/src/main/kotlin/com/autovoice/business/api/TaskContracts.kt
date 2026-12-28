@@ -69,6 +69,8 @@ data class TaskStamp(
     val recordId: String,
     /** Opaque snapshot token used only to reject an old empty-slot observation. */
     val observation: Long = 0,
+    /** Opaque proof issued and checked by the binding owner. */
+    val permit: Any? = null,
 ) {
     init {
         require(recordId.isNotBlank())
@@ -79,7 +81,7 @@ enum class CommitResult { ACCEPTED, STALE, REJECTED }
 
 /**
  * A coordinator transition. [afterCommit] is retained only for the phase-1 migration; new code
- * should return immutable effects from [TaskCoordinator] instead of running side effects here.
+ * should return immutable effects from [BoundTaskPort] instead of running side effects here.
  */
 data class TaskUpdate<T : Any>(
     val context: T,
@@ -88,3 +90,25 @@ data class TaskUpdate<T : Any>(
     val end: TaskEndReason? = null,
     val afterCommit: (DialogueTask<T>) -> Unit = {},
 )
+
+interface TaskReader<T : Any> {
+    val active: DialogueTask<T>?
+    fun observe(listener: (DialogueTask<T>?, TaskEnd?) -> Unit): AutoCloseable
+}
+
+/** A revocable view over the owner's slot. Closing retires only this binding's task. */
+interface BoundTaskPort<T : Any> : TaskReader<T>, AutoCloseable {
+    fun stamp(recordId: String): TaskStamp
+    fun commit(
+        expected: TaskStamp,
+        recordId: String,
+        decide: (DialogueTask<T>?) -> TaskUpdate<T>?,
+    ): CommitResult
+    fun advance(expected: TaskKey, update: (T) -> T): DialogueTask<T>?
+    fun finishWaiting(key: TaskKey, reason: TaskEndReason): Boolean
+    fun finish(key: TaskKey, reason: TaskEndReason): Boolean
+}
+
+fun interface TaskPortFactory<T : Any> {
+    fun open(): BoundTaskPort<T>
+}

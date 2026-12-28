@@ -1,3 +1,5 @@
+import groovy.json.JsonOutput
+import java.util.UUID
 import groovy.json.JsonSlurper
 import java.util.zip.ZipFile
 import org.jetbrains.kotlin.gradle.tasks.KotlinCompile
@@ -180,6 +182,21 @@ tasks.register("verifyEngineBoundary") {
             project(owner).configurations.getByName(configuration).incoming.resolutionResult
                 .allComponents.mapNotNull { (it.id as? ProjectComponentIdentifier)?.projectPath }.toSet()
 
+        // Platform tests use port doubles. Exercise actual transports in :common and :app only.
+        val platform = project(":engine:android")
+        for (config in platform.configurations.filter {
+            it.isCanBeResolved && (it.name.endsWith("CompileClasspath") || it.name.endsWith("RuntimeClasspath"))
+        }) {
+            val result = config.incoming.resolutionResult
+            val leaks = result.allComponents.map { it.id }.filter { id ->
+                id is ProjectComponentIdentifier && id.projectPath == ":common" ||
+                    id is ModuleComponentIdentifier && id.group in
+                        setOf("com.squareup.okhttp3", "com.squareup.retrofit2", "com.nimbusds")
+            }
+            check(leaks.isEmpty()) {
+                "Engine platform ${config.name} exposes $leaks. Inject :common:api ports from :app."
+            }
+        }
         val dmEngineDependencies = projectPaths(":dm", "compileClasspath")
             .filter { it == ":engine" || it.startsWith(":engine:") }.toSet()
         check(dmEngineDependencies == setOf(":engine:api")) {
@@ -509,5 +526,90 @@ if (tasks.findByName("check") == null) {
     tasks.register("check") {
         group = "verification"
         dependsOn(verifyArchitecture)
+    }
+}
+
+// A23 uses only compiler destinations from each app variant's production closure.
+tasks.register("writeAndroidClassInputs") {
+    group = "verification"
+    val app = project(":app")
+    val shared = gradle.includedBuild("shared")
+    val variants = listOf("iflytekDebug", "iflytekRelease", "openDebug", "openRelease")
+    val report = layout.buildDirectory.file("reports/architecture/android-class-inputs.json")
+    outputs.file(report)
+    outputs.upToDateWhen { false } // Issue a fresh manifest even for cached bytecode.
+    val commit = providers.exec { commandLine("git", "rev-parse", "HEAD") }.standardOutput.asText
+    val buildId = providers.gradleProperty("architectureBuildId").orElse(UUID.randomUUID().toString())
+
+    val collectors = variants.associateWith { variant ->
+        val projects = sortedSetOf<String>()
+        for (suffix in listOf("CompileClasspath", "RuntimeClasspath")) {
+            val graph = app.configurations.getByName(variant + suffix).incoming.resolutionResult
+            check(graph.allDependencies.none { it is UnresolvedDependencyResult }) {
+                "[ARCH-GUARD-A23] Unresolved dependency in $variant$suffix"
+            }
+            for (component in graph.allComponents) {
+                val id = component.id as? ProjectComponentIdentifier ?: continue
+                check(id.build.buildPath in setOf(":", ":shared"))
+                projects += if (id.build.buildPath == ":") id.projectPath else ":shared" + id.projectPath
+            }
+        }
+        check(":app" in projects)
+        projects.map { module ->
+            val outputs = mutableListOf<() -> Map<String, String>?>()
+            if (module.startsWith(":shared:")) {
+                // The included build is a Java-only build with standard main destinations.
+                val sub = module.removePrefix(":shared:")
+                dependsOn(shared.task(":$sub:compileJava"))
+                outputs.add {
+                    mapOf("module" to module, "task" to "$module:compileJava", "sourceSet" to "main",
+                        "compiler" to "java", "directory" to shared.projectDir.resolve("$sub/build/classes/java/main").absolutePath)
+                }
+            } else {
+                val owner = project(module)
+                val buildType = if (variant.endsWith("Debug")) "debug" else "release"
+                val source = listOf(variant, buildType, "main").first {
+                    val name = if (it == "main") "compileJava" else "compile${it.replaceFirstChar(Char::uppercase)}JavaWithJavac"
+                    name in owner.tasks.names
+                }
+                val suffix = if (source == "main") "" else source.replaceFirstChar(Char::uppercase)
+                fun collect(task: Task, compiler: String, directory: DirectoryProperty) {
+                    dependsOn(task)
+                    outputs.add {
+                        check(task.state.executed && task.state.failure == null) { "[ARCH-GUARD-A23] Missing ${task.path}" }
+                        // After the last Java source is removed Gradle may execute compileJava
+                        // solely to delete stale outputs, without reporting NO-SOURCE.
+                        val removedJava = task is JavaCompile && task.source.isEmpty &&
+                            directory.get().asFile.walkTopDown().none { it.extension == "class" }
+                        if (task.state.noSource || removedJava) null else mapOf("module" to module, "task" to task.path,
+                            "sourceSet" to source, "compiler" to compiler, "directory" to directory.get().asFile.absolutePath)
+                    }
+                }
+                val javaName = if (suffix.isEmpty()) "compileJava" else "compile${suffix}JavaWithJavac"
+                val java = owner.tasks.named<JavaCompile>(javaName).get()
+                collect(java, "java", java.destinationDirectory)
+                val kotlin = owner.tasks.findByName("compile${suffix}Kotlin") as? KotlinCompile
+                if (kotlin != null) collect(kotlin, "kotlin", kotlin.destinationDirectory)
+            }
+            val collect = {
+                outputs.mapNotNull { it() }.also { rows ->
+                    check(rows.isNotEmpty()) { "[ARCH-GUARD-A23] No production outputs for $variant $module" }
+                    for (row in rows) check(File(row.getValue("directory")).walkTopDown().any { it.extension == "class" }) {
+                        "[ARCH-GUARD-A23] Empty compiler output $row"
+                    }
+                }
+            }
+            collect
+        }
+    }
+    doLast {
+        val rows = collectors.mapValues { (_, collect) -> collect.flatMap { it() } }
+        val resources = variants.associateWith { variant ->
+            val java = app.tasks.named<JavaCompile>("compile${variant.replaceFirstChar(Char::uppercase)}JavaWithJavac").get()
+            java.classpath.files.single { it.name == "R.jar" }.absolutePath
+        }
+        val manifest = mapOf("commit" to commit.get().trim(), "buildId" to buildId.get(),
+            "variants" to rows, "resources" to resources)
+        report.get().asFile.writeText(JsonOutput.prettyPrint(JsonOutput.toJson(manifest)))
     }
 }

@@ -1,5 +1,8 @@
 package com.autovoice.app
 
+import com.autovoice.app.presentation.FollowUpPhase
+import com.autovoice.app.presentation.UiState
+import com.autovoice.app.presentation.VoiceUiPhase
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Test
 

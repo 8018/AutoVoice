@@ -1,6 +1,19 @@
 {
   "schemaVersion": "1.0",
   "description": "Authoritative operation catalog for AC-ARCH-5. priorityClass: standard (neither side), device_priority (OnDeviceRaceArbiter immediate local whitelist), cloud_priority (cloud RaceArbiter NLU priority whitelist), device_and_cloud_priority (both). businessOperation marks the ids owned by the device OperationId enum; localRule marks pairs emitted by LocalCommandRules; cloudTool is the VehicleAgentTools FunctionTool name; speakTemplateKey is the branch key consumed by server SpeakTexts. slotsSchema validates the canonical Intent.slots map (SlotValue objects as defined by shared/contracts/intent.schema.json).",
+  "deviceTool": {
+    "name": "car_control",
+    "description": "控制车窗",
+    "executionTraits": "APPROVED_COMMIT",
+    "parameters": {
+      "type": "object",
+      "properties": {
+        "domain": {"type": "string", "enum": ["window"]},
+        "action": {"type": "string", "enum": ["power_on", "power_off"]}
+      },
+      "required": ["domain", "action"]
+    }
+  },
   "operations": [
     {
       "operationId": "climate.apply",
@@ -259,6 +272,7 @@
       "operationId": "navigation.stop_navigation",
       "domain": "navigation",
       "intent": "stop_navigation",
+      "localPhrases": ["退出导航", "停止导航", "关闭导航", "结束导航"],
       "priorityClass": "device_and_cloud_priority",
       "businessOperation": false,
       "localRule": true,

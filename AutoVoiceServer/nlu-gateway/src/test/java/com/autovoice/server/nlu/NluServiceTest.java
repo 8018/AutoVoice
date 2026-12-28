@@ -1,5 +1,10 @@
 package com.autovoice.server.nlu;
 
+import com.autovoice.server.contracts.SemanticCandidate;
+import com.autovoice.server.contracts.SemanticCandidate.Code;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.Executors;
 import com.sun.net.httpserver.HttpServer;
 import java.net.InetSocketAddress;
 import java.net.URI;
@@ -10,6 +15,125 @@ import org.junit.jupiter.api.Test;
 import static org.junit.jupiter.api.Assertions.*;
 
 class NluServiceTest {
+    private static NluService client(HttpServer server, long timeout) {
+        return NluService.rex(URI.create("http://127.0.0.1:" + server.getAddress().getPort() + "/infer"), timeout);
+    }
+
+    @Test void sharedBoundariesCheckTranscriptAndClassifyBrokenUpstreamSeparately() throws Exception {
+        var mapper = new ObjectMapper();
+        var server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        var request = new AtomicReference<String>();
+        var reply = new AtomicReference<String>();
+        server.createContext("/infer", exchange -> {
+            request.set(new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8));
+            var bytes = reply.get().getBytes(StandardCharsets.UTF_8);
+            exchange.sendResponseHeaders(200, bytes.length);
+            try (var out = exchange.getResponseBody()) { out.write(bytes); }
+        });
+        server.start();
+        try {
+            var service = client(server, 3000);
+            var cases = mapper.readTree(getClass().getResource("/climate-boundaries.json"));
+            assertFalse(cases.isEmpty());
+            for (var row : cases) {
+                var text = row.at("/request/text").asText();
+                if (row.has("length")) assertEquals(row.get("length").asInt(), text.length());
+                request.set(null);
+                var response = row.get("response");
+                reply.set(response.toString());
+                var result = service.candidate("t", text).get(4, TimeUnit.SECONDS).result();
+                if (row.path("skip").asBoolean()) {
+                    assertNull(request.get());
+                    assertInstanceOf(SemanticCandidate.Miss.class, result);
+                    continue;
+                }
+                assertEquals(row.get("request"), mapper.readTree(request.get()));
+                if (response.isEmpty()) assertInstanceOf(SemanticCandidate.Miss.class, result);
+                else {
+                    var action = assertInstanceOf(SemanticCandidate.Action.class, result);
+                    assertEquals(response.get("actions"),
+                            mapper.readTree((String) action.intent().slots().get("actions").value()));
+                }
+                if (row.has("invalidResponse") || row.has("malformedResponse")) {
+                    reply.set(row.has("invalidResponse") ? row.get("invalidResponse").toString()
+                            : row.get("malformedResponse").asText());
+                    assertEquals(new SemanticCandidate.Error(Code.invalid_result),
+                            service.candidate("t", text).join().result(), row.get("name").asText());
+                }
+            }
+        } finally {
+            server.stop(0);
+        }
+    }
+
+    @Test void cancellationReleasesBothInFlightRequestsBeforeResponse() throws Exception {
+        var server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        var pending = new CountDownLatch(2);
+        var replacements = new CountDownLatch(2);
+        var release = new CountDownLatch(1);
+        try (var workers = Executors.newVirtualThreadPerTaskExecutor()) {
+            server.setExecutor(workers);
+            server.createContext("/infer", exchange -> {
+                if (pending.getCount() > 0) {
+                    pending.countDown();
+                    try { release.await(10, TimeUnit.SECONDS); }
+                    catch (InterruptedException e) { Thread.currentThread().interrupt(); }
+                } else {
+                    replacements.countDown();
+                    try { replacements.await(5, TimeUnit.SECONDS); }
+                    catch (InterruptedException e) { Thread.currentThread().interrupt(); }
+                }
+                exchange.sendResponseHeaders(200, 2);
+                try (var out = exchange.getResponseBody()) { out.write("{}".getBytes(StandardCharsets.UTF_8)); }
+            });
+            server.start();
+            try {
+                var service = client(server, 10000);
+                var first = service.recognize("一");
+                var second = service.validated("t", "二");
+                assertTrue(pending.await(3, TimeUnit.SECONDS));
+                assertEquals(new SemanticCandidate.Error(Code.unavailable),
+                        service.candidate("t", "三").get(1, TimeUnit.SECONDS).result());
+                assertTrue(first.cancel(true));
+                assertTrue(second.cancel(true));
+                var fourth = service.candidate("t", "四");
+                var fifth = service.candidate("t", "五");
+                assertTrue(replacements.await(3, TimeUnit.SECONDS));
+                assertInstanceOf(SemanticCandidate.Miss.class, fourth.join().result());
+                assertInstanceOf(SemanticCandidate.Miss.class, fifth.join().result());
+            } finally {
+                release.countDown();
+                server.stop(0);
+            }
+        }
+    }
+
+    @Test void timeoutReleasesCapacityAfterEachAttempt() throws Exception {
+        checkTimeout(false);
+        checkTimeout(true);
+    }
+
+    private static void checkTimeout(boolean sendHeaders) throws Exception {
+        var server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        var release = new CountDownLatch(1);
+        server.createContext("/infer", exchange -> {
+            if (sendHeaders) exchange.sendResponseHeaders(200, 2);
+            try { release.await(5, TimeUnit.SECONDS); }
+            catch (InterruptedException e) { Thread.currentThread().interrupt(); }
+            exchange.close();
+        });
+        server.start();
+        try {
+            var service = client(server, 250);
+            for (int i = 0; i < 3; i++)
+                assertEquals(new SemanticCandidate.Error(Code.timeout),
+                        service.candidate("t", "等待").get(3, TimeUnit.SECONDS).result());
+        } finally {
+            release.countDown();
+            server.stop(0);
+        }
+    }
+
     @Test void navigationAnswersBypassUnrelatedNluOnlyOnThisFocusedTurn() {
         var turn = com.autovoice.server.businesscatalog.BusinessTurn.parse(java.util.Map.of(
                 "turnId", "t", "focus", "navigation", "history", java.util.List.of(),

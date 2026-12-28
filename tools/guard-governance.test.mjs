@@ -20,8 +20,12 @@ test("removing candidate tests cannot mask a broken guard, missing protected tes
   mkdirSync(join(cwd, "shared/architecture"), {recursive: true});
   write("shared/architecture/module-graph.json", "{}");
   write("shared/navigation-replay-cases.json", "{}");
+  write("shared/architecture/shared-usage.json", "[]");
+  write("shared/architecture/android-package-cycles.json", "{}");
+  write("tools/guard_evidence.py");
+  write("tools/test-guard-evidence.py", "import guard_evidence");
   write("shared/verify-jacoco-coverage.py");
-  for (const name of ["tools/source-size", "tools/architecture-ratchet", "shared/verify-navigation-replay",
+  for (const name of ["tools/android-package-graph", "tools/source-size", "tools/architecture-ratchet", "shared/verify-navigation-replay",
     "tools/ci-architecture-gate", "tools/run-navigation-replay", "shared/verify-jacoco-coverage"]) {
     write(name + ".mjs");
     write(name + ".test.mjs", 'import "./' + name.split("/")[1] + '.mjs";');
@@ -68,4 +72,16 @@ test("both backends, four APK variants and protected tests remain mandatory in C
   const owners = readFileSync(new URL("../.github/CODEOWNERS", import.meta.url), "utf8");
   for (const path of ["**/ContractCollections.java", "**/NavigationBytecode.kt", "/shared/*.mjs",
     "/tools/guard-baseline.py", "/tools/test-server-boundaries.mjs"]) assert.ok(owners.includes(path + " @8018"));
+});
+
+test('reports require the actual guard tasks and named test cases', () => {
+  const runner = readFileSync(new URL('./arch-guard.mjs', import.meta.url), 'utf8');
+  const workflow = readFileSync(new URL('../.github/workflows/ci.yml', import.meta.url), 'utf8');
+  for (const task of ['writeAndroidClassInputs', 'android-package-graph.mjs', 'com.autovoice.dm.DmArchitectureTest',
+    'com.autovoice.dm.TransportBoundaryTest', 'test-transport-boundaries.mjs', 'guard_evidence.py']) {
+    assert.ok(runner.includes(task), task);
+  }
+  for (const rule of ['A23', 'A24', 'A25', 'A26', 'S28']) {
+    assert.ok(workflow.includes(rule + ': ${{ steps.boundaries.outputs.' + rule + ' }}'), rule);
+  }
 });

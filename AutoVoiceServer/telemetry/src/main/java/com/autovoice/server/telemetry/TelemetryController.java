@@ -77,9 +77,9 @@ public class TelemetryController implements AutoCloseable {
                 return t;
             }, new ThreadPoolExecutor.AbortPolicy());
 
-    private final TelemetryService service;
+    private final TelemetryHttpPorts.Legacy service;
 
-    public TelemetryController(TelemetryService service) {
+    public TelemetryController(TelemetryHttpPorts.Legacy service) {
         this.service = service;
     }
 

@@ -3,9 +3,8 @@ package com.autovoice.voiceengine.android
 import com.autovoice.voiceengine.api.ChatSignal
 
 import android.util.Log
-import com.autovoice.common.telemetry.TelemetryClient
-import com.autovoice.common.telemetry.TelemetrySchemaV2
-import com.autovoice.common.telemetry.TelemetryStages
+import com.autovoice.common.api.EngineTelemetry
+import com.autovoice.common.api.TelemetryStages
 import com.autovoice.voicecore.DemoConfig
 import com.autovoice.voicecore.Reply
 import com.autovoice.voicecore.session.CloudRunner
@@ -22,7 +21,7 @@ import kotlinx.coroutines.delay
 internal class SpeechPipeline(
     cfg: DemoConfig,
     arbiter: SemanticArbitration,
-    private val telemetry: TelemetryClient,
+    private val telemetry: EngineTelemetry,
     private val networkAvailable: () -> Boolean,
     local: LocalChainRunner,
     cloud: CloudRunner,
@@ -159,7 +158,7 @@ internal class SpeechPipeline(
         doa: Int = MONO_INPUT_ZONE,
         entryType: String = "button",
     ) {
-        pendingEntryType = TelemetrySchemaV2.normalizeEntryType(entryType)
+        pendingEntryType = entryType // The telemetry adapter normalizes the entry type at begin().
         input.onListeningStart(interruptPlayback, doa)
     }
 

@@ -4,9 +4,9 @@ import android.content.Context
 import android.net.ConnectivityManager
 import android.util.Log
 import com.autovoice.voicecore.audio.RenderReferenceSink
-import com.autovoice.common.GatewayConnectionOwner
-import com.autovoice.common.telemetry.TelemetryClient
-import com.autovoice.common.telemetry.TelemetryStages
+import com.autovoice.common.api.RecognitionLeaseFactory
+import com.autovoice.common.api.EngineTelemetry
+import com.autovoice.common.api.TelemetryStages
 import com.autovoice.engine.channels.SelectedSpeechChannel
 import com.autovoice.engine.channels.SpeechChannel
 import com.autovoice.voicecore.LocalRequestAdmissionProvider
@@ -24,8 +24,8 @@ import kotlinx.coroutines.flow.collect
 private const val FACTORY_TAG = "VoiceEngineFactory"
 
 class EnginePlatformPorts(
-    val gateway: GatewayConnectionOwner,
-    val telemetry: TelemetryClient,
+    val gateway: RecognitionLeaseFactory,
+    val telemetry: EngineTelemetry,
     val reporting: ChannelComponentReporting,
     val sink: DecisionSink = DecisionSink {},
     val debug: Boolean = false,
@@ -96,14 +96,19 @@ object VoiceEngineFactory {
             val recognitionGate = RecognitionGate()
             val asrModule = AsrModule()
             val nluModule = NluModule()
-            val cloudRunner = GatewayRecognitionRuntime(ports.gateway, cfg.cloud, telemetrySink, scope,
-                recognitionGate = recognitionGate, asrModule = asrModule, nluModule = nluModule)
+            val lease = ports.gateway.acquire()
+            val cloudRunner = try {
+                GatewayRecognitionRuntime(lease, cfg.cloud, telemetrySink, scope,
+                    recognitionGate = recognitionGate, asrModule = asrModule, nluModule = nluModule)
+            } catch (error: Throwable) {
+                lease.close()
+                throw error
+            }
             cleanup.addLast { cloudRunner.close() }
             val cloudHealth = bindCloudHealth(cloudRunner, reporting.reporter("cloud"), cfg.cloud.enabled)
             cleanup.addLast { cloudHealth.close() }
             if (!cfg.cloud.enabled) reporting.disabled("cloud")
             cloudRunner.onConnectionEvent = { stage, level, payload -> telemetry.record(stage, level, payload) }
-            cloudRunner.onReadySessionId = telemetry::onSessionId
             val localEngines = channel.createLocalEngines(context, cfg, scope)
             cleanup.addLast { localEngines.shutdown() }
             val onDeviceArbiter = createSemanticArbitration(cfg.cloud.waitMs, telemetrySink, telemetry::recordFor)

@@ -1,7 +1,6 @@
 package com.autovoice.voiceengine.android
 
-import com.autovoice.common.*
-import com.autovoice.common.telemetry.TelemetryStages
+import com.autovoice.common.api.*
 import com.autovoice.voicecore.CloudConfig
 import com.autovoice.voicecore.Reply
 import com.autovoice.voicecore.StreamingAudioReply
@@ -24,7 +23,7 @@ import kotlinx.coroutines.launch
 
 /** Speech, text and realtime recognition on the application-owned gateway connection. */
 internal class GatewayRecognitionRuntime(
-    private val owner: GatewayConnectionOwner,
+    private val lease: RecognitionLease,
     private val cfg: CloudConfig,
     sink: DecisionSink,
     private val scope: CoroutineScope,
@@ -35,7 +34,6 @@ internal class GatewayRecognitionRuntime(
 ) : CloudRunner, CloudTextNluEngine, RealtimeChatRunner, StreamingCloudRunner, AutoCloseable {
     @Volatile var onConnectionDiagnostic: (CloudConnectionDiagnostic) -> Unit = {}
     @Volatile var onConnectionEvent: (String, String, Map<String, Any?>) -> Unit = { _, _, _ -> }
-    @Volatile var onReadySessionId: (String) -> Unit = {}
     @Volatile var onCloudUnavailable: () -> Unit = {}
     @Volatile var onPendingReceived: (String) -> Unit = {}
     @Volatile var onAsrResult: (String, Boolean, String) -> Unit = { _, _, _ -> }
@@ -47,73 +45,50 @@ internal class GatewayRecognitionRuntime(
     @Volatile var utteranceIdProvider: () -> String = { "" }
 
     private val closed = AtomicBoolean(false)
-    private val diagnosticLock = Any()
-    private var observedReady = 0L
-    private val lease = owner.acquire()
-    private val observer = object : GatewayConnectionOwner.Listener {
+    private val observer = object : RecognitionLeaseListener {
         override fun onDiagnostic(event: CloudConnectionDiagnostic) {
-            synchronized(diagnosticLock) {
-                onConnectionDiagnostic(event)
-                if (event.outcome == CloudConnectionOutcome.READY) observedReady = event.attempt
-            }
+            if (!closed.get()) onConnectionDiagnostic(event)
         }
-        override fun onConnecting() = onConnectionEvent(TelemetryStages.WS_CONNECT_START, "info", emptyMap())
-        override fun onReady(sessionId: String, recovery: SessionRecovery) {
-            onReadySessionId(sessionId)
-            onConnectionEvent(TelemetryStages.WS_READY, "info", mapOf("sessionId" to sessionId))
+        override fun onConnecting() {
+            if (!closed.get()) onConnectionEvent(TelemetryStages.WS_CONNECT_START, "info", emptyMap())
+        }
+        override fun onReady(sessionId: String) {
+            if (!closed.get()) onConnectionEvent(TelemetryStages.WS_READY, "info", mapOf("sessionId" to sessionId))
         }
         override fun onLost() {
-            realtimeChatChannel.onTransportLost()
-            onCloudUnavailable()
+            if (!closed.get()) onCloudUnavailable()
         }
-        override fun onChatReply(reply: StreamingAudioReply) = realtimeChatChannel.onReply(reply)
-        override fun onChatSpeechStarted() = realtimeChatChannel.onSpeechStarted()
-        override fun onChatFailure() = realtimeChatChannel.onStreamFailed()
+        override fun onCaptionReset(turnId: String) {
+            if (!closed.get()) this@GatewayRecognitionRuntime.onCaptionReset.invoke(turnId)
+        }
+        override fun onRealtimeReply(generation: Long, responseId: String, reply: StreamingAudioReply) {
+            if (!closed.get()) this@GatewayRecognitionRuntime.onRealtimeReply.invoke(generation, responseId, reply)
+        }
+        override fun onRequestFailure() {
+            if (!closed.get()) onConnectionEvent(TelemetryStages.WS_RECONNECT_FAILED, "error",
+                mapOf("reason" to "transport_failed", "turnRetried" to false))
+        }
     }
-    private val realtimeChatChannel: GatewayRealtimeChatChannel by lazy {
-        GatewayRealtimeChatChannel(lease.client, lease.bridge, lease.protocol, scope, ::ensureReady,
-            { lease.sessionId }, { generation, responseId, reply -> onRealtimeReply(generation, responseId, reply) })
-    }
-    private val businessSpeech = GatewayBusinessSpeechChannel(
-        lease.client, lease.bridge, lease.protocol, scope, ::ensureReady, { lease.sessionId },
-        owner.locationProvider, ::onSpeechTransportFailure,
-        { turnId -> onCaptionReset(turnId) },
-    )
-    private val textChannel = GatewayBusinessTextChannel(
-        lease.client, lease.bridge, lease.protocol, ::ensureReady, { lease.sessionId },
-    ) { error -> onSpeechTransportFailure(error, false) }
-    private val communication = GatewaySpeechCommunication(lease.bridge,
-        { id, text -> textChannel.run(id, text) }, businessSpeech::run)
+    private val communication = lease.communication
     private val cloudAsr = CloudAsrEngine(communication,
         { text, final, id -> onAsrResult(text, final, id) }, { onAsrTurnEstablished(it) })
     private val cloudNlu = CloudNluEngine(communication, sink, pendingSignals,
         { onPendingReceived(it) }, { text, final, id -> onReplyText(id, text, final) })
-    private val registrations = if (cfg.enabled) listOf(cloudAsr.register(), cloudNlu.register()) else emptyList()
-    private val speechRoute = CloudSpeechRoute(asrModule, nluModule, recognitionGate, businessSpeech,
+    private val speechRoute = CloudSpeechRoute(asrModule, nluModule, recognitionGate, lease.upload,
         { text, final, id -> onAsrResult(text, final, id) }, { onAsrTurnEstablished(it) })
 
     init {
         asrModule.bindCloud(cloudAsr, cloudAsr::release, cloudAsr::close)
         nluModule.bindCloud(cloudNlu)
         nluModule.bindCloudText(cloudNlu)
-        if (cfg.enabled) lease.observe(observer)
-    }
-
-    suspend fun ensureReady() {
-        lease.ensureReady()
-        // Another lease may have completed the handshake before this runtime was assembled.
-        synchronized(diagnosticLock) {
-            val attempt = lease.readyAttempt ?: return
-            if (attempt > observedReady && cfg.enabled) {
-                observedReady = attempt
-                runCatching {
-                    onConnectionDiagnostic(CloudConnectionDiagnostic(attempt, CloudConnectionOutcome.STARTED))
-                    onConnectionDiagnostic(CloudConnectionDiagnostic(attempt, CloudConnectionOutcome.READY))
-                }
-                onReadySessionId(lease.sessionId)
-            }
+        if (cfg.enabled) {
+            cloudAsr.register()
+            cloudNlu.register()
+            lease.observe(observer)
         }
     }
+
+    suspend fun ensureReady() = lease.ensureReady()
 
     fun warmUp() {
         if (!closed.get() && cfg.enabled && cfg.gatewayUrl.isNotBlank()) {
@@ -121,14 +96,7 @@ internal class GatewayRecognitionRuntime(
         }
     }
 
-    fun clockOffsetMs() = owner.clockOffsetMs()
-    fun isCurrentRealtimeOutput(generation: Long) = realtimeChatChannel.isCurrentOutput(generation)
-
-    private fun onSpeechTransportFailure(error: Throwable, streaming: Boolean) {
-        lease.transportFailed(error)
-        if (!streaming) onConnectionEvent(TelemetryStages.WS_RECONNECT_FAILED, "error",
-            mapOf("reason" to "transport_failed", "turnRetried" to false))
-    }
+    fun isCurrentRealtimeOutput(generation: Long) = lease.isCurrentRealtimeOutput(generation)
 
     override fun beginStreamingTurn(utteranceId: String, doa: Int) {
         if (cfg.enabled) speechRoute.beginStreamingTurn(utteranceId, doa)
@@ -139,23 +107,20 @@ internal class GatewayRecognitionRuntime(
     override fun cancelStreamingTurn(utteranceId: String) = speechRoute.cancelStreamingTurn(utteranceId)
     override fun commitStreamingTurn(utteranceId: String) = speechRoute.commitStreamingTurn(utteranceId)
     override suspend fun understand(turnId: String, text: String): Reply = nluModule.understandCloudText(turnId, text)
-    override suspend fun startRealtimeChat() = realtimeChatChannel.startRealtimeChat()
+    override suspend fun startRealtimeChat() = lease.startRealtimeChat()
     override suspend fun startRealtimeChat(onFailure: () -> Unit, onSpeech: () -> Unit) =
-        realtimeChatChannel.startRealtimeChat(onFailure) {
+        lease.startRealtimeChat(onFailure) {
             onSpeech()
             onRealtimeSpeechStarted()
         }
-    override fun appendRealtimeAudio(pcm: ByteArray) = realtimeChatChannel.appendRealtimeAudio(pcm)
-    override fun finishRealtimeChat() = realtimeChatChannel.finishRealtimeChat()
+    override fun appendRealtimeAudio(pcm: ByteArray) = lease.appendRealtimeAudio(pcm)
+    override fun finishRealtimeChat() = lease.finishRealtimeChat()
     override suspend fun run(segment: ByteArray): Reply = run(segment, utteranceIdProvider())
     override suspend fun run(segment: ByteArray, utteranceId: String): Reply = speechRoute.run(segment, utteranceId)
 
     override fun close() {
         if (!closed.compareAndSet(false, true)) return
         lease.close()
-        registrations.forEach { it.unregister() }
         asrModule.closeCloud()
-        businessSpeech.close()
-        finishRealtimeChat()
     }
 }

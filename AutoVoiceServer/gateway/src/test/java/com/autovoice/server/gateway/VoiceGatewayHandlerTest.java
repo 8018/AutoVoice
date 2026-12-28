@@ -23,7 +23,6 @@ import com.autovoice.server.contracts.asr.StreamingAsrSession;
 import com.autovoice.server.contracts.dialogue.TtsProvider;
 import com.autovoice.server.contracts.testing.TestClock;
 import com.autovoice.server.contracts.telemetry.NoopTelemetryRecorder;
-import com.autovoice.server.nlu.NluService;
 import com.autovoice.server.session.SessionRegistry;
 import com.autovoice.server.speechclassic.ClassicOnlineSpeechProvider;
 import com.fasterxml.jackson.databind.JsonNode;
@@ -499,12 +498,12 @@ class VoiceGatewayHandlerTest {
                 .newsEnabled(false);
     }
 
-    private static NluService noopOffline() {
-        return NluService.NONE;
+    private static TurnRecognizer noopOffline() {
+        return TurnRecognizer.NONE;
     }
 
-    private static NluService hitOffline(String text) {
-        return input -> java.util.concurrent.CompletableFuture.completedFuture(
+    private static TurnRecognizer hitOffline(String text) {
+        return (turnId, input, context) -> java.util.concurrent.CompletableFuture.completedFuture(
                 java.util.Optional.of(new com.autovoice.server.contracts.NluHit(input,
                     com.autovoice.server.contracts.Intent.of("1.0", "climate", "power_on", java.util.Map.of(), 1.0, "rexuninlu", null))));
     }
@@ -596,6 +595,33 @@ class VoiceGatewayHandlerTest {
         }
 
         public void close() { handler.close(); }
+    }
+
+    @Test void realtimeBridgeChecksAlternateProviderBeforeReleasingPcm() throws Exception {
+        try (var f = new ChatFixture(true, () -> {})) {
+            f.enter();
+            f.command("chat_start", java.util.UUID.randomUUID().toString());
+            f.await("chat_ready");
+            var sink = f.sinks.getFirst();
+            for (boolean withAction : List.of(true, false)) {
+                sink.onStart(24000, 1, "pcm_s16le");
+                sink.onReplyText("好的", false);
+                sink.onChunk(new byte[]{1, 2});
+                sink.onComplete(withAction ? "好的" : "我帮您打开了车窗",
+                        withAction ? SegmentPipelineTest.windowIntent() : null, "开窗");
+                var end = awaitType(f.socket, "audio_reply_end").path("payload");
+                assertEquals("请再说一次需要的车辆操作", end.path("speakText").asText());
+                assertFalse(end.has("intent"));
+                assertNull(findTextFrame(f.socket, "reply_partial"));
+                assertFalse(f.socket.sent.stream().anyMatch(m -> m instanceof BinaryMessage));
+                f.socket.sent.clear();
+            }
+            sink.onStart(24000, 1, "pcm_s16le");
+            sink.onChunk(new byte[]{3, 4});
+            sink.onComplete("晴天", null, "");
+            assertEquals("晴天", awaitType(f.socket, "audio_reply_end").at("/payload/speakText").asText());
+            assertTrue(f.socket.sent.stream().anyMatch(m -> m instanceof BinaryMessage));
+        }
     }
 
     @Test void standaloneChatRequiresDeliveredVoiceTurnAndNegotiation() throws Exception {
@@ -1766,7 +1792,7 @@ class VoiceGatewayHandlerTest {
     void nonAirconOfflineHitEmitsPendingFrameBeforeLlmDecision(String input, String generated, String expected)
             throws InterruptedException {
         // B5: pending precedes the final decision even if ungrounded completion text needs clarification.
-        VoiceGatewayHandler h = newHandler(asr(input), slowLlm(300, generated), ttsOk(), NluService.NONE);
+        VoiceGatewayHandler h = newHandler(asr(input), slowLlm(300, generated), ttsOk(), TurnRecognizer.NONE);
         StubSession s = open(h);
         receiveAndDrain(h, s, new TextMessage(hello()));
         String sid = parse(s.sent.get(0)).get("payload").get("sessionId").asText();
@@ -1829,7 +1855,7 @@ class VoiceGatewayHandlerTest {
         try (var h = newHandler(streaming, (text, ctx) -> {
             calls.incrementAndGet();
             return CompletableFuture.completedFuture(Reply.ofText("bad"));
-        }, ttsOk(), text -> {
+        }, ttsOk(), (turnId, text, turnContext) -> {
             nluCalls.incrementAndGet();
             return CompletableFuture.completedFuture(java.util.Optional.empty());
         })) {
@@ -1876,7 +1902,7 @@ class VoiceGatewayHandlerTest {
         try (var h = newHandler(asr("说说政 治领袖"), (t, ctx) -> {
             calls.incrementAndGet();
             return CompletableFuture.completedFuture(Reply.ofText("已找到目的地"));
-        }, ttsOk(), text -> {
+        }, ttsOk(), (turnId, text, turnContext) -> {
             nluCalls.incrementAndGet();
             return CompletableFuture.completedFuture(java.util.Optional.empty());
         })) {
@@ -3055,7 +3081,7 @@ class VoiceGatewayHandlerTest {
     }
 
     private VoiceGatewayHandler newHandler(AsrProvider asr, LlmProvider llm, TtsProvider tts,
-                                           NluService offline) {
+                                           TurnRecognizer offline) {
         return new VoiceGatewayHandler(new ClassicOnlineSpeechProvider(asr, llm), tts, offline,
                 registry, options().build());
     }

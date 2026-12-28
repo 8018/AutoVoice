@@ -415,7 +415,7 @@ public class AppConfig {
                 .routePreview(routePreview)
                 .businessDialogue(businessDialogue);
         if (inviteAccess != null) builder.voiceAccess(inviteAccess.getObject());
-        return new VoiceGatewayHandler(online, tts, nlu, registry, builder.build());
+        return new VoiceGatewayHandler(online, tts, nlu::validated, registry, builder.build());
     }
 
     private static final org.slf4j.Logger LOG = org.slf4j.LoggerFactory.getLogger(AppConfig.class);

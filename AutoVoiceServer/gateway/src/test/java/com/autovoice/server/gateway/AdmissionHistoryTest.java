@@ -3,7 +3,6 @@ import com.autovoice.server.contracts.asr.StreamingAsrProvider;
 import com.autovoice.server.contracts.dialogue.Reply;
 
 import com.autovoice.server.contracts.*;
-import com.autovoice.server.nlu.NluService;
 import com.autovoice.server.session.SessionRegistry;
 import com.autovoice.server.speechclassic.ClassicOnlineSpeechProvider;
 import java.util.*;
@@ -68,7 +67,7 @@ class AdmissionHistoryTest {
                 return CompletableFuture.completedFuture(Reply.ofText("answer"));
             });
             try (var h = new VoiceGatewayHandler(provider, (text, ctx) -> Reply.ofText(text),
-                    NluService.NONE, new SessionRegistry(), GatewayOptions.builder().turnTerminalEnabled(true).build())) {
+                    TurnRecognizer.NONE, new SessionRegistry(), GatewayOptions.builder().turnTerminalEnabled(true).build())) {
                 var s = open(h);
                 receiveAndDrain(h, s, terminalHello(negotiated));
                 var sid = parse(s.sent.getFirst()).at("/payload/sessionId").asText();

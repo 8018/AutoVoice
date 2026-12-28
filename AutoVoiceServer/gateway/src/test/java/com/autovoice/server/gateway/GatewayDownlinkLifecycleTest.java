@@ -4,7 +4,6 @@ import com.autovoice.server.businesscatalog.speech.OnlineSpeechResult;
 
 import com.autovoice.server.businesscatalog.speech.OnlineSpeechProvider;
 import com.autovoice.server.contracts.*;
-import com.autovoice.server.nlu.NluService;
 import com.autovoice.server.session.SessionRegistry;
 import org.junit.jupiter.api.Test;
 import org.springframework.web.socket.*;
@@ -26,7 +25,7 @@ class GatewayDownlinkLifecycleTest {
             public String id() { return "test"; }
         };
         return new VoiceGatewayHandler(online, (text, ctx) -> Reply.ofText("unused"),
-                NluService.NONE, new SessionRegistry(), GatewayOptions.builder().connectionQuota(quota).build());
+                TurnRecognizer.NONE, new SessionRegistry(), GatewayOptions.builder().connectionQuota(quota).build());
     }
 
     @Test void duplicateRefusedAndShutdownWithBrokenCancel() {

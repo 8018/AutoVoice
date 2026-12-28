@@ -209,6 +209,36 @@ describe("LiveTailConsole", () => {
     vi.unstubAllGlobals();
   });
 
+  it.each([
+    ["turn", turnFrame(makeTurn("recovered"))],
+    ["heartbeat", HEARTBEAT],
+  ])("backs off on repeated HTTP 200 EOF and resets only on valid %s", async (_, validFrame) => {
+    vi.useFakeTimers();
+    try {
+      const frames = ["", "", "", "event: heartbeat\ndata: {}\n\n", "event: turn\ndata: {}\n\n", "", validFrame];
+      const fetchMock = vi.fn(async () => {
+        const stream = makeLiveStream([frames.shift() ?? ""]);
+        stream.close();
+        return stream.response;
+      });
+      vi.stubGlobal("fetch", fetchMock);
+      renderConsole();
+      const tick = async (ms: number) => {
+        await act(async () => { await vi.advanceTimersByTimeAsync(ms); });
+      };
+      await tick(0);
+      let calls = 1;
+      for (const seconds of [1, 2, 4, 8, 15, 15, 1]) {
+        await tick(seconds * 1000 - 1);
+        expect(fetchMock).toHaveBeenCalledTimes(calls);
+        await tick(1);
+        expect(fetchMock).toHaveBeenCalledTimes(++calls);
+      }
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("auto-reconnects after 503 and recovers the stream", async () => {
     let liveCalls = 0;
     const fetchMock = vi.fn(async (input: RequestInfo | URL) => {

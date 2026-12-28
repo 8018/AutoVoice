@@ -3,7 +3,8 @@ package com.autovoice.server.app;
 import com.autovoice.server.app.AppConfig.AutovoiceProperties.Gateway;
 import com.autovoice.server.app.invite.core.SqliteInviteStore;
 import com.autovoice.server.app.invite.proof.InviteProofService;
-import com.autovoice.server.contracts.invite.InviteStore;
+import com.autovoice.server.contracts.cost.CostLedger;
+import com.autovoice.server.contracts.invite.DeviceAccess;
 import com.autovoice.server.telemetry.TelemetryProperties;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.context.annotation.Bean;
@@ -18,7 +19,7 @@ class InviteConfiguration {
     private static final String PREFIX = "autovoice.invite.";
 
     @Bean
-    InviteStore inviteStore(Environment env, Gateway gateway, TelemetryProperties telemetry) {
+    SqliteInviteStore inviteStore(Environment env, Gateway gateway, TelemetryProperties telemetry) {
         if (!gateway.authEnabled()) throw new IllegalStateException("Invite mode requires gateway authentication");
         String secret = env.getRequiredProperty(PREFIX + "service-token");
         if (secret.isBlank() || secret.length() < 32 || !secret.equals(secret.strip())
@@ -48,8 +49,8 @@ class InviteConfiguration {
     }
 
     @Bean
-    InviteProofService inviteProofService(InviteStore store, Environment env) {
-        return new InviteProofService(store, Clock.systemUTC(), env.getRequiredProperty(PREFIX + "public-origin"));
+    InviteProofService inviteProofService(DeviceAccess devices, CostLedger costs, Environment env) {
+        return new InviteProofService(devices, costs, Clock.systemUTC(), env.getRequiredProperty(PREFIX + "public-origin"));
     }
 
     @Bean

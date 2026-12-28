@@ -1,5 +1,7 @@
 package com.autovoice.common.telemetry
 
+import com.autovoice.common.api.TelemetryStages
+
 import com.autovoice.common.invite.UploadHeaders
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.CoroutineScope
@@ -65,6 +67,45 @@ class TelemetryClientTest {
         val output = java.io.ByteArrayOutputStream()
         java.util.zip.GZIPInputStream(bytes.inputStream()).use { input -> input.copyTo(output) }
         return output.toString(Charsets.UTF_8.name())
+    }
+
+    @Test fun engineAdapterPreservesRoundOrderingAndLatePlaybackIdentity() {
+        repeat(3) { server.enqueue(MockResponse().setResponseCode(200)) }
+        val client = client()
+        client.onSessionId("s")
+        val port = client.engineTelemetry()
+        port.begin("turn", "button")
+        val stages = listOf(TelemetryStages.UTTERANCE_START, TelemetryStages.VAD_START,
+            TelemetryStages.VAD_START, TelemetryStages.VAD_END, TelemetryStages.VAD_END,
+            TelemetryStages.DEVICE_ARBITER_RECEIVED, TelemetryStages.DEVICE_ARBITER_WON)
+        stages.forEach { port.record(it, "info", mapOf("route" to "cloud", "reason" to "priority")) }
+        port.recordFor("turn", TelemetryStages.TTS_PLAY_START, "info", mapOf("source" to "network", "event" to "start"))
+        port.uploadAudio("turn", byteArrayOf(1, 2))
+        port.end("turn", null)
+        port.begin("next", "wake")
+        port.recordFor("turn", TelemetryStages.TTS_PLAY_END, "info", mapOf("source" to "network", "event" to "completed"))
+        val requests = List(3) { requireNotNull(server.takeRequest(5, TimeUnit.SECONDS)) }.associateBy { it.path }
+        assertTrue("/api/telemetry/audio" in requests)
+        val round = JSONObject(requests.getValue("/api/telemetry/round").body.readUtf8())
+        assertEquals("turn", round.getString("utteranceId"))
+        assertEquals("s", round.getString("sessionId"))
+        val events = round.getJSONArray("events")
+        assertEquals(stages + TelemetryStages.TTS_PLAY_START, (0 until events.length()).map { events.getJSONObject(it).getString("stage") })
+        assertTrue(events.getJSONObject(1).getLong("tsMs") <= events.getJSONObject(3).getLong("tsMs"))
+        assertEquals("cloud", events.getJSONObject(5).getJSONObject("payload").getString("route"))
+        assertEquals("priority", events.getJSONObject(6).getJSONObject("payload").getString("reason"))
+        val play = events.getJSONObject(7)
+        assertEquals("info", play.getString("level"))
+        assertEquals("network", play.getJSONObject("payload").getString("source"))
+        assertEquals("start", play.getJSONObject("payload").getString("event"))
+        val late = JSONObject(requests.getValue("/api/telemetry/events").body.readUtf8())
+        assertEquals("turn", late.getString("utteranceId"))
+        val end = late.getJSONArray("events").getJSONObject(0)
+        assertEquals(TelemetryStages.TTS_PLAY_END, end.getString("stage"))
+        assertEquals("info", end.getString("level"))
+        assertEquals("network", end.getJSONObject("payload").getString("source"))
+        assertEquals("completed", end.getJSONObject("payload").getString("event"))
+        assertTrue(end.getLong("tsMs") > 0)
     }
 
     @Test fun navigationOutcomeUsesSessionAtPlanTime() {

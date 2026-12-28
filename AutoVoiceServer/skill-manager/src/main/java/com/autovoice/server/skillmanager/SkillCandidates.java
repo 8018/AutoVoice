@@ -69,7 +69,7 @@ final class SkillCandidates {
             dep.put("routingVersion", "router-v1");
             dep.put("rollbackTo", targetSeq);
             dep.set("connectionFingerprints", JSON.valueToTree(
-                    new PublishedConnections(store).candidateFingerprints(candidateManifest)));
+                    new PublishedConnections(ReleaseSnapshots.view(store)).candidateFingerprints(candidateManifest)));
             dep.set("changes", changes);
             dep.set("prompts", JSON.valueToTree(Map.of("business", businessPrompt, "chat", chatPrompt)));
             dependency = dep;
@@ -98,7 +98,7 @@ final class SkillCandidates {
         if (changes.has("recoveryBuild")) {
             build = changes.path("recoveryBuild").asText("");
             if (!build.matches("[0-9a-fA-F]{40}|[0-9a-fA-F]{64}") || changes.has("initial")
-                    || !new PublishedConnections(store).revoked(active))
+                    || !new PublishedConnections(ReleaseSnapshots.view(store)).revoked(active))
                 throw SkillPlatformRules.conflict("恢复候选需要已撤销的基线和完整目标构建摘要");
         }
         return compiler.compile(active, manifests.rawPrompt("business"), manifests.rawPrompt("chat"),

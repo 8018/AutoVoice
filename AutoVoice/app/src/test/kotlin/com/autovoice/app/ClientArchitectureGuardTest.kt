@@ -1,5 +1,8 @@
 package com.autovoice.app
 
+import com.autovoice.business.api.DialogueTask
+import com.autovoice.business.api.TaskKey
+import com.autovoice.business.api.TaskStatus
 import com.google.gson.JsonParser
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
@@ -10,11 +13,59 @@ import java.io.File
  * Strips comments before checking imports/packages so comments never trigger false positives.
  */
 class ClientArchitectureGuardTest {
+    @Test
+    fun arbitersDelegateBusinessDecisions() {
+        val commands = JsonParser.parseString(repoRoot.resolve("shared/contracts/operations.json").readText())
+            .asJsonObject.getAsJsonArray("operations").map { it.asJsonObject }
+            .filter { it["localRule"].asBoolean }
+        val literals = commands.flatMap { listOf(it["domain"].asString, it["intent"].asString) } + "退出"
+        val commandDecision = Regex(
+            """\b(?:domain|getDomain|isWindowPower|isDialogueExit|isNavigationStop|isImmediateLocalCommand|""" +
+                """LocalCommandRules|DeviceCandidate|DeviceCommand)\b|"(?:${literals.distinct().joinToString("|") { Regex.escape(it) }})"""",
+        )
+        for (sample in listOf("""intent.domain == "window" """, """"conversation" == intent.domain""",
+                "intent.isDialogueExit()", "val d = intent.domain",
+                """nlu.intent.intent == "exit_dialogue" """, """intent.component2() == "navigation" """)) {
+            assertTrue(commandDecision.containsMatchIn(sample), sample)
+        }
+        val arbiters = productionSources("engine").filter {
+            "/voiceengine/arbiter/" in it.invariantSeparatorsPath ||
+                Regex("""(?m)^\s*package\s+com\.autovoice\.voiceengine\.arbiter\b""").containsMatchIn(stripComments(it.readText()))
+        }.toList()
+        assertTrue(arbiters.map { it.name }.containsAll(listOf("OnDeviceRaceArbiter.kt", "TranscriptArbiter.kt")))
+        val violations = arbiters.flatMap { file ->
+            stripComments(file.readText()).lines().mapNotNull { line ->
+                if (commandDecision.containsMatchIn(line)) "${file.name} ${line.trim()}" else null
+            }
+        }
+        assertTrue(violations.isEmpty(), "Delegate command decisions to CandidatePolicy: $violations")
+    }
+
     private val repoRoot: File = locateRepoRoot()
     private val androidRoot: File = repoRoot.resolve("AutoVoice")
     private val freeze = JsonParser.parseString(
         repoRoot.resolve("shared/architecture/contracts-freeze.json").readText(),
     ).asJsonObject
+
+    @Test
+    fun appConsumersDoNotDependOnRootAssembly() {
+        val consumer = Regex("""(?m)^\s*package\s+com\.autovoice\.app\.(?:ui|health|navigation|presentation|theme)\b""")
+        val rootReference = Regex("""\bcom\.autovoice\.app\.(?:[A-Z]\w*|\*|[a-z]\w*(?![\w.]))""")
+        fun rootDependency(code: String): String? {
+            if (!consumer.containsMatchIn(code)) return null
+            return rootReference.find(code.replace(consumer, ""))?.value
+        }
+        for (pkg in listOf("ui", "health", "navigation", "presentation", "theme")) {
+            val header = "package com.autovoice.app.$pkg\n"
+            assertTrue(rootDependency(header + "import com.autovoice.app.R") != null)
+            assertTrue(rootDependency(header + "val flag = com.autovoice.app.BuildConfig.DEBUG") != null)
+            assertTrue(rootDependency(header + "import com.autovoice.app.theme.AutoVoiceColors") == null)
+        }
+        val violations = productionSources("app").mapNotNull { file ->
+            rootDependency(stripComments(file.readText()))?.let { "${file.name}: $it" }
+        }.toList()
+        assertTrue(violations.isEmpty(), "Inject root dependencies into app consumers: $violations")
+    }
 
     @Test
     fun navigationQuestionOnlyRendersPresentationAndForwardsEvents() {
@@ -134,7 +185,7 @@ class ClientArchitectureGuardTest {
         }
     }
 
-    private val uiPackage = Regex("""(?m)^\s*package\s+com\.autovoice\.app\.ui\b""")
+    private val uiPackage = Regex("""(?m)^\s*package\s+com\.autovoice\.app\.(?:ui|presentation|theme)\b""")
     private val protocol = Regex(
         """\b(?:com\.google\.gson|okhttp3|retrofit2|org\.json)\s*\.|\b(?:ActionExecutionGateway|ClimateCommandEncoder)\b""" +
             """|["'](?:domain|intent|operation|slots|actions)\\?["']\s*:""",
@@ -199,6 +250,15 @@ class ClientArchitectureGuardTest {
             "[ARCH-GUARD-A13] :app must not directly use ActionExecutionGateway: $violations. " +
                 "Remediation: keep command idempotency and routing inside :business.",
         )
+    }
+
+    @Test
+    fun taskDomainAccessorsMatchDmBytecodeGuard() {
+        // A24 tracks getDomain and component2. A reordered data class must update the guard too.
+        val task = DialogueTask(TaskKey("session", "record", 1), "window", TaskStatus.EXECUTING, null, "context")
+        assertTrue(task.component2() == task.domain &&
+            task.javaClass.getMethod("getDomain").invoke(task) == task.domain,
+            "[ARCH-GUARD-A24] Remediation: align DmBytecodeBoundary with DialogueTask domain accessors.")
     }
 
     @Test

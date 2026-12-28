@@ -1,12 +1,7 @@
 package com.autovoice.server.contracts.skill;
 import com.autovoice.server.contracts.tools.FunctionTool;
+import com.autovoice.server.contracts.tools.ToolExecutionTraits;
 
-import com.autovoice.server.businesscatalog.VehicleAgentTools;
-import com.autovoice.server.contracts.*;
-
-import com.fasterxml.jackson.databind.ObjectMapper;
-import com.fasterxml.jackson.databind.SerializationFeature;
-import java.io.IOException;
 import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
@@ -22,31 +17,26 @@ public final class DeviceActionCatalog {
     public static final int VEHICLE_REVISION = 1;
     public static final String KIND = "device_action";
 
-    private static final ObjectMapper CANONICAL = new ObjectMapper()
-            .enable(SerializationFeature.ORDER_MAP_ENTRIES_BY_KEYS);
+    // BEGIN generated operations
+    private static final String CAR_CONTROL = "car_control";
+    private static final String CAR_DESCRIPTION = "控制车窗";
+    private static final ToolExecutionTraits CAR_TRAITS = ToolExecutionTraits.APPROVED_COMMIT;
+    private static final String CAR_SCHEMA = """
+            {"type":"object","properties":{"domain":{"type":"string","enum":["window"]},"action":{"type":"string","enum":["power_on","power_off"]}},"required":["domain","action"]}
+            """.strip();
+    // END generated operations
 
-    private static final List<FunctionTool> VEHICLE_TOOLS = VehicleAgentTools.definitions().stream()
-            .filter(t -> VehicleAgentTools.CAR_CONTROL.equals(t.name()))
-            .map(DeviceActionCatalog::canonicalize)
-            .toList();
+    private static final List<FunctionTool> VEHICLE_TOOLS = List.of(
+            new FunctionTool(CAR_CONTROL, CAR_DESCRIPTION, CAR_SCHEMA, CAR_TRAITS));
 
     private DeviceActionCatalog() {}
-
-    private static FunctionTool canonicalize(FunctionTool tool) {
-        try {
-            String compact = CANONICAL.writeValueAsString(CANONICAL.readTree(tool.parametersJson()));
-            return new FunctionTool(tool.name(), tool.description(), compact, tool.executionTraits());
-        } catch (IOException e) {
-            return tool;
-        }
-    }
 
     public static boolean isVehicleSource(String sourceId) {
         return VEHICLE_SOURCE_ID.equals(sourceId);
     }
 
     public static boolean allowsVehicleBinding(String range, String toolName, long revision) {
-        return "car_control".equals(range) && revision == VEHICLE_REVISION
+        return CAR_CONTROL.equals(range) && revision == VEHICLE_REVISION
                 && find(VEHICLE_SOURCE_ID, toolName).isPresent();
     }
 
@@ -64,7 +54,7 @@ public final class DeviceActionCatalog {
         return find(sourceId, candidate.name())
                 .filter(expected -> Objects.equals(expected.description(), candidate.description())
                         && Objects.equals(expected.parametersJson(), candidate.parametersJson())
-                        && candidate.executionTraits().approvedOperation())
+                        && expected.executionTraits().equals(candidate.executionTraits()))
                 .isPresent();
     }
 

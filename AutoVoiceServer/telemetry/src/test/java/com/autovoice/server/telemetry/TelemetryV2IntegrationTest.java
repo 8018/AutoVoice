@@ -3,7 +3,11 @@ package com.autovoice.server.telemetry;
 import com.autovoice.server.contracts.telemetry.TelemetryEvent;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -13,15 +17,24 @@ import org.springframework.test.web.servlet.MvcResult;
 
 import java.io.ByteArrayOutputStream;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Path;
 import java.sql.DriverManager;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.zip.GZIPOutputStream;
 
+import static com.autovoice.server.telemetry.TelemetryV2TestSupport.count;
+import static com.autovoice.server.telemetry.TelemetryV2TestSupport.ev;
+import static org.awaitility.Awaitility.await;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
@@ -55,6 +68,60 @@ class TelemetryV2IntegrationTest {
     @Autowired TelemetryService service;
     @Autowired TelemetryProperties properties;
     @Autowired ObjectMapper mapper;
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void fullQueueDrainsWithoutPublishingDuringClose(boolean interrupted, @TempDir Path dir) throws Exception {
+        Path db = dir.resolve("race.db");
+        try (var owner = new TelemetryService(TelemetryV2TestSupport.props(db, false))) {
+            var pipeline = owner.v2Pipeline();
+            var publishing = new CountDownLatch(1);
+            var resume = new CountDownLatch(1);
+            var notifications = new AtomicInteger();
+            pipeline.setLivePublisher(ids -> {
+                notifications.incrementAndGet();
+                publishing.countDown();
+                try {
+                    if (!resume.await(10, TimeUnit.SECONDS)) throw new AssertionError("publisher timeout");
+                } catch (InterruptedException cause) {
+                    throw new AssertionError(cause);
+                }
+            });
+            var first = TelemetryV2TestSupport.envelope(ev("a", "t", "utterance_start", 1L, null).build());
+            var repeated = new TelemetryEventV2[BatchIngestPipeline.MAX_EVENTS_PER_SUBMIT];
+            java.util.Arrays.fill(repeated, ev("b", "t", "turn_finished", 2L, null).build());
+            var batch = TelemetryV2TestSupport.envelope(repeated);
+            var restored = new AtomicBoolean();
+            Thread closing;
+            try {
+                assertTrue(pipeline.submit(first));
+                assertTrue(publishing.await(5, TimeUnit.SECONDS));
+                for (int i = 0; i < BatchIngestPipeline.MAX_QUEUED_EVENTS; i += repeated.length) {
+                    assertTrue(pipeline.submit(batch));
+                }
+                assertFalse(pipeline.submit(first));
+                closing = Thread.startVirtualThread(() -> {
+                    if (interrupted) Thread.currentThread().interrupt();
+                    owner.close();
+                    restored.set(Thread.currentThread().isInterrupted());
+                });
+                await().atMost(5, TimeUnit.SECONDS).until(pipeline::isClosing);
+                assertFalse(pipeline.submit(TelemetryV2TestSupport.envelope()));
+                if (interrupted) closing.interrupt();
+                assertFalse(closing.join(java.time.Duration.ofMillis(200)), "close returned during publish");
+            } finally {
+                resume.countDown();
+            }
+            assertTrue(closing.join(java.time.Duration.ofSeconds(10)));
+            assertEquals(interrupted, restored.get());
+            assertTrue(pipeline.awaitIdle(1000));
+            assertNull(pipeline.lastFailure());
+            assertEquals(2, count(db, "SELECT COUNT(*) FROM v2_raw_events"));
+            assertEquals(2, count(db, "SELECT COUNT(DISTINCT event_uid) FROM v2_raw_events WHERE event_uid IN ('a','b')"));
+            assertFalse(pipeline.submit(first));
+            assertEquals(1, notifications.get());
+        }
+    }
 
     @Test
     void ingestQueryGovernanceAndLegacyDualWriteWorkTogether() throws Exception {

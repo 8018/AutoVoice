@@ -7,7 +7,7 @@ import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createComposeRule
 import com.autovoice.business.navigation.ExternalRouteAction
 import com.autovoice.app.createRuntime
-import com.autovoice.app.routeSummaries
+import com.autovoice.app.presentation.routeSummaries
 import com.autovoice.business.navigation.NavigationPanel
 import com.autovoice.app.navigation.NavigationRuntimeUi
 import com.autovoice.navigation.Step
@@ -104,7 +104,7 @@ class NavigationPanelTest {
         val panel = NavigationPanel(TaskKey("i", "t", 1), "e", "选择路线",
             listOf("path" to "推荐"), null, Step.ROUTES, "plan", false)
         val estimate = "40秒 · 800米 · 收费约2元"
-        var state by mutableStateOf(com.autovoice.app.UiState(navigationPanel = panel,
+        var state by mutableStateOf(com.autovoice.app.presentation.UiState(navigationPanel = panel,
             embedded = NavigationRuntimeUi(routeSummaries = mapOf(("plan" to "path") to estimate))))
         val drawn = mutableListOf<NavigationPanel>()
         val clicks = mutableListOf<Pair<NavigationPanel, String?>>()

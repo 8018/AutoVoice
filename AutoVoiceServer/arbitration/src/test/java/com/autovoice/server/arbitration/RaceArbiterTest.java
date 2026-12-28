@@ -106,6 +106,31 @@ class RaceArbiterTest {
     // ------------------------------------------------------------ 旧候选 / 终态错误收敛
 
     @Test
+    void climateApplyKeepsItsAcknowledgementAndTurnBinding() {
+        var actions = SlotValue.stringValue("""
+                [{"op":"power","value":"on"},{"op":"temperature","value":23,"zone":"driver"}]""");
+        var intent = Intent.of("1.0", "climate", "apply", Map.of("actions", actions), 1.0, "rexuninlu", null);
+        var bound = SemanticCandidate.nlu("current", SemanticPolicy.action(intent));
+        for (var hit : List.of(new NluHit("调整空调", intent), bound.hit("current", "调整空调").orElseThrow())) {
+            var result = await(eventArbiter.decide(CompletableFuture.completedFuture(hit),
+                    new CompletableFuture<Reply>(), ctx, "current"));
+            assertEquals(intent, result.reply().intent());
+            assertEquals("收到空调指令", result.reply().speakText());
+            assertEquals(hit.candidate(), result.reply().candidate());
+            assertNoPendingTimers();
+        }
+    }
+
+    @Test
+    void applyFromAnotherDomainCannotPreemptAnAnswer() {
+        var intent = Intent.of("1.0", "other", "apply", Map.of(), 1.0, "test", null);
+        var result = await(eventArbiter.decide(CompletableFuture.completedFuture(new NluHit("测试", intent)),
+                CompletableFuture.completedFuture(Reply.ofText("当前回答")), ctx, "current"));
+        assertEquals("当前回答", result.reply().text());
+        assertNoPendingTimers();
+    }
+
+    @Test
     void staleNluCannotPreemptCurrentAnswer() {
         var old = com.autovoice.server.businesscatalog.DialogueControlNlu.reply("退出当前对话", "old")
                 .orElseThrow().candidate().hit("old", "退出当前对话").orElseThrow();
@@ -219,6 +244,19 @@ class RaceArbiterTest {
         scheduler.advance(10); // flush the late LLM callback
         assertEquals(1, log.size());
         assertNoPendingTimers();
+    }
+
+    @Test
+    void simultaneousArrivalsAndLateCancellationDoNotDuplicateDecisions() {
+        for (int i = 0; i < 16; i++) {
+            var online = llm("online", 3).chat("x", ctx);
+            var result = arbiter.decide(offlineAt(3, hit("打开空调")), online, ctx, "equal-" + i);
+            scheduler.advance(3);
+            assertEquals("nlu_won", await(result).reason());
+            assertFalse(result.cancel(false));
+            assertEquals(i + 1, log.size());
+            assertNoPendingTimers();
+        }
     }
 
     @Test

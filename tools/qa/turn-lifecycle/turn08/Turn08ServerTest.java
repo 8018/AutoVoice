@@ -1,10 +1,13 @@
 package com.autovoice.server.gateway;
 
 import com.autovoice.server.contracts.*;
-import com.autovoice.server.nlu.NluService;
+import com.autovoice.server.contracts.asr.*;
+import com.autovoice.server.contracts.dialogue.*;
+import com.autovoice.server.businesscatalog.speech.*;
 import com.autovoice.server.session.SessionRegistry;
 import com.autovoice.server.speechclassic.ClassicOnlineSpeechProvider;
 import com.autovoice.server.speechqwenomni.HybridBusinessChatSpeechProvider;
+import com.autovoice.server.speechqwenomni.BusinessSpeechDelegate;
 import com.fasterxml.jackson.databind.*;
 import org.junit.jupiter.api.Test;
 import org.springframework.web.socket.*;
@@ -27,7 +30,8 @@ class Turn08ServerTest {
         var classic = new ClassicOnlineSpeechProvider(asr, llm);
         OnlineSpeechProvider real = switch (BACKEND) {
             case "classic" -> classic;
-            case "omni" -> new HybridBusinessChatSpeechProvider(asr, llm, classic);
+            case "omni" -> new HybridBusinessChatSpeechProvider(asr,
+                    BusinessSpeechDelegate.bind(classic, classic::completeBusinessText), classic);
             default -> throw new AssertionError(BACKEND);
         };
         System.out.println("backend=" + BACKEND + " provider=" + real.getClass());
@@ -126,7 +130,7 @@ class Turn08ServerTest {
                     return answer;
                 });
         try (var handler = new VoiceGatewayHandler(provider,(text,ctx) -> {throw new AssertionError();},
-                NluService.NONE,new SessionRegistry(),GatewayOptions.builder().turnTerminalEnabled(true).build())) {
+                TurnRecognizer.NONE,new SessionRegistry(),GatewayOptions.builder().turnTerminalEnabled(true).build())) {
             handler.afterConnectionEstablished(ws);
             var caps = new ArrayList<>(List.of("text_recognition_v1"));
             if (!point.equals("LEGACY")) caps.add("turn_terminal_v1");

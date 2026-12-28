@@ -14,9 +14,8 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
-import java.util.concurrent.Executors;
-import java.util.concurrent.ScheduledExecutorService;
-import java.util.concurrent.ScheduledFuture;
+import java.util.concurrent.ArrayBlockingQueue;
+import java.util.concurrent.Semaphore;
 import java.util.concurrent.TimeUnit;
 
 /**
@@ -24,16 +23,17 @@ import java.util.concurrent.TimeUnit;
  *
  * <p>The broker owns the SSE emitters. Each new subscriber first receives the recent snapshot
  * (at most {@link #SNAPSHOT_LIMIT} turns supplied by the query service) and then live updates
- * published by {@link TelemetryV2QueryService#publishTurnIds(List)} after an ingest commit.
- * Subscriber registration and every send are serialized through one broker lock, so a live
- * update can never overtake the initial snapshot.</p>
+ * published by {@link CommittedTurnPublisher#publishTurnIds(List)} after an ingest commit.
+ * Only enqueueing takes the broker lock. Each subscriber has a single ordered sender
+ * for its snapshot, live updates and heartbeat. Even an uninterruptible socket write
+ * consumes only its own slot until the container releases it.</p>
  *
  * <p>Every subscriber gets a heartbeat every 15 seconds. Completion, timeout, error and failed
  * sends all unregister the subscriber and cancel its heartbeat.</p>
  */
 @Component
 @ConditionalOnProperty(prefix = "autovoice.telemetry", name = {"enabled", "v2-enabled"}, havingValue = "true")
-public class LiveTailBroker {
+public class LiveTailBroker implements TelemetryV2LivePublisher.Subscriptions {
 
     /** Contract heartbeat cadence. */
     public static final long HEARTBEAT_INTERVAL_MS = 15_000L;
@@ -46,138 +46,123 @@ public class LiveTailBroker {
 
     private final Object lock = new Object();
     private final Set<Subscriber> subscribers = new LinkedHashSet<>();
-    private final ScheduledExecutorService heartbeatScheduler;
-    private final long heartbeatIntervalMs;
-    private volatile boolean closed;
+    // Allow a full ingest batch plus its snapshot. Disconnect on overflow so the
+    // existing Live Tail reconnect fetches a fresh snapshot instead of showing a silent gap.
+    static final int MAX_PENDING = 1024;
+    static final int MAX_SENDERS = 32;
+    private final Semaphore slots = new Semaphore(MAX_SENDERS);
+    private final long heartbeatNanos;
+    private boolean closed;
 
     public LiveTailBroker() {
         this(HEARTBEAT_INTERVAL_MS);
     }
 
-    /** Package-visible constructor so tests can use a short heartbeat interval. */
     LiveTailBroker(long heartbeatIntervalMs) {
-        this.heartbeatIntervalMs = Math.max(1L, heartbeatIntervalMs);
-        this.heartbeatScheduler = Executors.newSingleThreadScheduledExecutor(runnable -> {
-            Thread thread = new Thread(runnable, "telemetry-live-heartbeat");
-            thread.setDaemon(true);
-            return thread;
-        });
+        heartbeatNanos = TimeUnit.MILLISECONDS.toNanos(Math.max(1L, heartbeatIntervalMs));
     }
 
     /**
-     * Creates an unbounded SseEmitter, registers it with the broker, sends the filtered initial
-     * snapshot synchronously and returns the emitter to Spring MVC.
+     * Creates an unbounded SseEmitter, registers it with the broker, queues the filtered initial
+     * snapshot and returns a handle to this emitter only.
      *
      * @param device        optional device filter (blank/null means all devices)
      * @param flavor        optional app flavor filter (blank/null means all flavors)
      * @param initialTurns  recent facts from the query service (may be null)
      * @param rawAuthorized true only for admin requests when transcript capture is enabled
      */
-    public SseEmitter subscribe(String device, String flavor,
+    @Override
+    public TelemetryV2LivePublisher.Subscription subscribe(String device, String flavor,
                                 List<Map<String, Object>> initialTurns, boolean rawAuthorized) {
         SseEmitter emitter = new SseEmitter(0L);
-        register(emitter, device, flavor, initialTurns, rawAuthorized);
-        return emitter;
+        return register(emitter, device, flavor, initialTurns, rawAuthorized);
     }
 
     /**
      * Registers an existing emitter. Unlike {@link #subscribe} this lets tests supply a
      * capturing SseEmitter subclass.
      */
-    public void register(SseEmitter emitter, String device, String flavor,
+    public TelemetryV2LivePublisher.Subscription register(SseEmitter emitter, String device, String flavor,
                          List<Map<String, Object>> initialTurns, boolean rawAuthorized) {
         Subscriber subscriber = new Subscriber(emitter, normalizeFilter(device), normalizeFilter(flavor),
                 rawAuthorized);
-        emitter.onCompletion(() -> remove(subscriber));
-        emitter.onTimeout(() -> {
-            remove(subscriber);
-            completeQuietly(subscriber);
-        });
-        emitter.onError(error -> remove(subscriber));
+        var handle = new TelemetryV2LivePublisher.Subscription() {
+            @Override public SseEmitter emitter() { return emitter; }
+            @Override public void close() { remove(subscriber); }
+        };
+        emitter.onCompletion(handle::close);
+        emitter.onTimeout(handle::close);
+        emitter.onError(error -> handle.close());
 
         synchronized (lock) {
-            if (closed) {
-                completeQuietly(subscriber);
-                return;
+            if (!closed && slots.tryAcquire()) {
+                subscribers.add(subscriber);
+                if (initialTurns != null) enqueue(subscriber, initialTurns);
+                Thread.ofPlatform().daemon().name("telemetry-live-" + subscriber.id)
+                        .start(() -> deliver(subscriber));
+                return handle;
             }
-            subscribers.add(subscriber);
-            // Snapshot first. While this lock is held no publish can overtake these events.
-            if (initialTurns != null) {
-                for (Map<String, Object> turn : initialTurns) {
-                    if (matches(subscriber, turn)) sendTurn(subscriber, turn);
-                }
-            }
-            subscriber.heartbeat = heartbeatScheduler.scheduleAtFixedRate(
-                    () -> heartbeat(subscriber), heartbeatIntervalMs, heartbeatIntervalMs,
-                    TimeUnit.MILLISECONDS);
         }
+        // Rejected before attachment. No writes are in flight for this emitter.
+        completeQuietly(subscriber);
+        return handle;
     }
 
-    /**
-     * Publishes updated TurnSummary maps to every matching subscriber. Called only for committed
-     * ingest batches; a publish with no subscriber is a cheap no-op.
-     */
     public void publish(List<Map<String, Object>> turns) {
         if (turns == null || turns.isEmpty()) return;
         synchronized (lock) {
-            if (subscribers.isEmpty()) return;
-            for (Subscriber subscriber : new ArrayList<>(subscribers)) {
-                for (Map<String, Object> turn : turns) {
-                    if (matches(subscriber, turn)) sendTurn(subscriber, turn);
-                }
+            for (Subscriber subscriber : new ArrayList<>(subscribers)) enqueue(subscriber, turns);
+        }
+    }
+
+    private void enqueue(Subscriber subscriber, List<Map<String, Object>> turns) {
+        for (var turn : turns) {
+            if (matches(subscriber, turn) && !subscriber.pending.offer(turn)) {
+                remove(subscriber);
+                break;
             }
         }
     }
 
-    /** Number of attached subscribers (test/observability helper). */
     public int subscriberCount() {
         synchronized (lock) {
             return subscribers.size();
         }
     }
 
-    private void sendTurn(Subscriber subscriber, Map<String, Object> turn) {
-        Map<String, Object> payload = subscriber.rawAuthorized ? turn : redact(turn);
-        String json;
+    private void deliver(Subscriber subscriber) {
         try {
-            json = JSON.writeValueAsString(payload);
-        } catch (Exception e) {
-            log.warn("failed to serialize live turn {}: {}", turn.get("turnId"), e.toString());
-            return;
-        }
-        send(subscriber, "turn", json);
-    }
-
-    private void heartbeat(Subscriber subscriber) {
-        synchronized (lock) {
-            if (!subscribers.contains(subscriber)) return;
-            try {
-                String json = JSON.writeValueAsString(Map.of("asOfMs", System.currentTimeMillis()));
-                send(subscriber, "heartbeat", json);
-            } catch (Exception e) {
-                // A failing heartbeat must never suppress future scheduled runs.
-                log.debug("live heartbeat serialization failed: {}", e.toString());
+            long nextHeartbeat = System.nanoTime() + heartbeatNanos;
+            while (!subscriber.cancelled) {
+                long remaining = nextHeartbeat - System.nanoTime();
+                var turn = remaining > 0 ? subscriber.pending.poll(remaining, TimeUnit.NANOSECONDS) : null;
+                if (subscriber.cancelled) break;
+                String event = turn == null ? "heartbeat" : "turn";
+                var payload = turn == null ? Map.of("asOfMs", System.currentTimeMillis())
+                        : subscriber.rawAuthorized ? turn : redact(turn);
+                String json = JSON.writeValueAsString(payload);
+                if (subscriber.cancelled) break;
+                subscriber.emitter.send(SseEmitter.event().name(event).data(json));
+                if (turn == null) nextHeartbeat = System.nanoTime() + heartbeatNanos;
             }
-        }
-    }
-
-    private void send(Subscriber subscriber, String event, String json) {
-        try {
-            subscriber.emitter.send(SseEmitter.event().name(event).data(json));
+        } catch (InterruptedException interrupted) {
+            Thread.currentThread().interrupt();
         } catch (Exception e) {
-            // Typical cause: the client went away. Drop the subscriber; the ingest side must
-            // never be affected by a dead SSE connection.
             log.debug("live subscriber {} send failed: {}", subscriber.id, e.toString());
+        } finally {
             remove(subscriber);
+            // complete() can take the same socket lock as send(). Only the sender calls it.
             completeQuietly(subscriber);
+            slots.release();
         }
     }
 
     private void remove(Subscriber subscriber) {
         synchronized (lock) {
-            if (subscribers.remove(subscriber) && subscriber.heartbeat != null) {
-                subscriber.heartbeat.cancel(false);
-            }
+            if (!subscribers.remove(subscriber)) return;
+            subscriber.cancelled = true;
+            subscriber.pending.clear();
+            subscriber.pending.offer(Map.of()); // wake a sender waiting for the next heartbeat
         }
     }
 
@@ -221,17 +206,10 @@ public class LiveTailBroker {
     /** Stops all heartbeats and completes connected streams (Spring bean shutdown / tests). */
     @PreDestroy
     public void close() {
-        List<Subscriber> current;
         synchronized (lock) {
             closed = true;
-            current = new ArrayList<>(subscribers);
-            subscribers.clear();
-            for (Subscriber subscriber : current) {
-                if (subscriber.heartbeat != null) subscriber.heartbeat.cancel(false);
-            }
+            for (Subscriber subscriber : new ArrayList<>(subscribers)) remove(subscriber);
         }
-        for (Subscriber subscriber : current) completeQuietly(subscriber);
-        heartbeatScheduler.shutdownNow();
     }
 
     private static final class Subscriber {
@@ -240,7 +218,8 @@ public class LiveTailBroker {
         final String device;
         final String flavor;
         final boolean rawAuthorized;
-        ScheduledFuture<?> heartbeat;
+        final ArrayBlockingQueue<Map<String, Object>> pending = new ArrayBlockingQueue<>(MAX_PENDING);
+        volatile boolean cancelled;
         private static final java.util.concurrent.atomic.AtomicLong SEQUENCE =
                 new java.util.concurrent.atomic.AtomicLong();
 

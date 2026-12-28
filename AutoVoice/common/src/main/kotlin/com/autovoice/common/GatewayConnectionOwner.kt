@@ -1,5 +1,7 @@
 package com.autovoice.common
 
+import com.autovoice.common.api.CloudConnectionDiagnostic
+import com.autovoice.common.api.RecognitionLeaseFactory
 import com.autovoice.common.api.GatewayTransportException
 import com.autovoice.gatewayclient.*
 import com.autovoice.gatewayclient.GatewayConnectionPolicy
@@ -82,6 +84,13 @@ class GatewayConnectionOwner(
             this.listener = listener
         }
 
+        // Keep the loss-only adapter with Listener so its default method bridges track API changes.
+        internal fun observeLost(callback: () -> Unit) = observe(object : Listener {
+            override fun onLost() {
+                if (active.get()) callback()
+            }
+        })
+
         internal val active = AtomicBoolean(true)
 
         // No transport or callback runs under the subscriptions monitor.
@@ -91,12 +100,18 @@ class GatewayConnectionOwner(
 
         private val subscriptions = mutableSetOf<AutoCloseable>()
 
-        internal fun own(handle: AutoCloseable): AutoCloseable {
+        internal fun own(handle: AutoCloseable): AutoCloseable = register(handle, closeOnDetach = true)
+
+        /** A settled request detaches its hook without retiring itself. */
+        internal fun onClose(action: () -> Unit): AutoCloseable =
+            register(AutoCloseable(action), closeOnDetach = false)
+
+        private fun register(handle: AutoCloseable, closeOnDetach: Boolean): AutoCloseable {
             synchronized(subscriptions) {
                 if (active.get()) {
                     subscriptions.add(handle)
                     return AutoCloseable {
-                        if (synchronized(subscriptions) { subscriptions.remove(handle) }) handle.close()
+                        if (synchronized(subscriptions) { subscriptions.remove(handle) } && closeOnDetach) handle.close()
                     }
                 }
             }
@@ -142,6 +157,16 @@ class GatewayConnectionOwner(
     @Synchronized fun acquire(listener: Listener = object : Listener {}) : Lease {
         check(!closed.get()) { "gateway owner is closed" }
         return Lease(listener).also(leases::add)
+    }
+
+    fun recognitionLeases(onSessionId: (String) -> Unit): RecognitionLeaseFactory = RecognitionLeaseFactory {
+        val lease = acquire()
+        try {
+            GatewayRecognitionLease(lease, transportScope, locationProvider, onSessionId)
+        } catch (error: Throwable) {
+            lease.close()
+            throw error
+        }
     }
 
     fun clockOffsetMs(): Long = client.clockOffsetMs()

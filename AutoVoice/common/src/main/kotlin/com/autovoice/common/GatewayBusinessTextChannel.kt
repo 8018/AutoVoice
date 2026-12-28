@@ -19,11 +19,12 @@ class GatewayBusinessTextChannel(
     private val ensureReady: suspend () -> Unit,
     private val sessionId: () -> String,
     private val onTransportFailure: (Throwable) -> Unit,
+    private val lease: GatewayConnectionOwner.Lease? = null,
 ) {
     suspend fun run(requestId: String, text: String, language: String = "zh-CN", utteranceId: String = requestId): Reply {
         require(utteranceId.isNotBlank() && requestId.isNotBlank() && text.isNotBlank())
         val segmentId = "text-${UUID.randomUUID()}"
-        val wait = bridge.waits.open(segmentId, utteranceId, requestId, coroutineContext[TurnWaitOwner])
+        val wait = bridge.waits.open(segmentId, utteranceId, requestId, coroutineContext[TurnWaitOwner], lease = lease)
         var sent = false
         try {
             return wait.execute {

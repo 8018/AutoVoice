@@ -23,6 +23,32 @@ import org.junit.jupiter.api.Test
  */
 @OptIn(ExperimentalCoroutinesApi::class)
 class OnDeviceRaceArbiterTest {
+    @Test
+    fun invalidCommandsAndTruncatedExitWaitUntilDeadlineAndEmitOnlyOnce() = runTest {
+        for ((input, expected) in listOf(
+            nlu(windowIntent().copy(intent = "tilt")) to Intent.unknown("window"),
+            nlu(exitIntent().copy(intent = "enter_chat")) to Intent.unknown("conversation"),
+            nlu(windowIntent().copy(confidence = Double.NaN)) to Intent.unknown("window"),
+            nlu(exitIntent(), " 退出 ") to exitIntent(),
+            nlu(normalIntent()) to normalIntent(),
+        )) {
+            harness().use { h ->
+                h.arbiter.submitLocal("turn-1", input)
+                h.scheduler.runCurrent()
+                h.scheduler.advanceTimeBy(CLOUD_WAIT_MS - 1)
+                h.scheduler.runCurrent()
+                assertTrue(h.outputs.isEmpty())
+                h.scheduler.advanceTimeBy(1)
+                h.scheduler.runCurrent()
+                assertEquals(expected, (h.winner() as EngineResult.Local).nlu.intent)
+                h.arbiter.submitCloud("turn-1", TextReply("late"))
+                h.scheduler.runCurrent()
+                assertEquals(1, h.outputs.filterIsInstance<ArbitrationOutput.Winner>().size)
+                assertEquals("cloud_timeout_use_local", h.decisions.single().reason)
+            }
+        }
+    }
+
     private fun normalIntent() = Intent(
         schemaVersion = "1.0", domain = "vehicle", intent = "power_on",
         slots = emptyMap(), confidence = 1.0, source = "rule.nlu",

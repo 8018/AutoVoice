@@ -5,7 +5,6 @@ import com.autovoice.server.businesscatalog.speech.OnlineSpeechResult;
 import com.autovoice.server.businesscatalog.speech.OnlineSpeechProvider;
 import com.autovoice.server.businesscatalog.speech.RealtimeChatSession;
 import com.autovoice.server.contracts.*;
-import com.autovoice.server.nlu.NluService;
 import com.autovoice.server.session.SessionRegistry;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -144,6 +143,6 @@ class RealtimeChatWireTest {
                     public void close() {}
                 }).build();
         return new VoiceGatewayHandler(online, (text, ctx) -> Reply.ofAudio("audio/wav", new byte[]{1, 2}),
-                NluService.NONE, new SessionRegistry(), options);
+                TurnRecognizer.NONE, new SessionRegistry(), options);
     }
 }

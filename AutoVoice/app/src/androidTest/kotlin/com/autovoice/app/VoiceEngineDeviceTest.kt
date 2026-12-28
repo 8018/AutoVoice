@@ -1,5 +1,6 @@
 package com.autovoice.app
 
+import com.autovoice.app.presentation.DemoMode
 import android.app.Application
 import android.content.Context
 import android.media.AudioManager
@@ -10,6 +11,7 @@ import androidx.test.platform.app.InstrumentationRegistry
 import com.autovoice.app.health.ProcessComponentHealth
 import com.autovoice.common.GatewayConnectionOwner
 import com.autovoice.common.telemetry.TelemetryClient
+import com.autovoice.common.telemetry.engineTelemetry
 import com.autovoice.voicecore.health.ChannelComponentReporting
 import com.autovoice.voicecore.health.ComponentScope
 import com.autovoice.voicecore.health.ComponentStatusRegistry
@@ -48,7 +50,7 @@ class VoiceEngineDeviceTest {
         val owner = GatewayConnectionOwner(config.cloud, scope)
         val telemetry = TelemetryClient(source = "device-test", okHttp = OkHttpClient(), baseUrl = "",
             deviceId = null, scope = scope, enabled = false)
-        val engine = VoiceEngineFactory.create(context, EnginePlatformPorts(owner, telemetry, reporting)).engine
+        val engine = VoiceEngineFactory.create(context, EnginePlatformPorts(owner.recognitionLeases(telemetry::onSessionId), telemetry.engineTelemetry(), reporting)).engine
         val lifecycle = java.util.concurrent.CopyOnWriteArrayList<EngineLifecycle>()
         val snapshots = MutableStateFlow<EngineInitSnapshot?>(null)
         engine.registerInitializationListener { lifecycle += it.lifecycle; snapshots.value = it }

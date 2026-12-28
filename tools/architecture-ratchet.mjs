@@ -162,3 +162,50 @@ export function checkOneWayRatchet(root, baseRef, fail, env = process.env) {
     }
   }
 }
+
+// Separate entry point so the protected pre-A26 tests can still exercise the
+// original three-policy ratchet without any candidate-only fixture files.
+export function checkUsagePolicy(candidate, base) {
+  for (const rows of [candidate, base]) {
+    if (!Array.isArray(rows) || new Set(rows).size !== rows.length || rows.some(row =>
+      typeof row !== "string" || !/^(android|server)\/(:[\w-]+)+\/com\.autovoice(\.\w+)+\/com\.autovoice\.(safety\.ContentRules|protocol\.navigation\.NavigationWire)$/.test(row))) {
+      throw Error("invalid shared usage policy");
+    }
+  }
+  for (const item of candidate) if (!base.includes(item)) throw Error("added shared use: " + item);
+}
+
+export function checkSharedUsage(root, commit) {
+  const file = "shared/architecture/shared-usage.json";
+  const candidate = JSON.parse(fs.readFileSync(path.join(root, file), "utf8"));
+  if (commit === "a0165bb62573674a4ecd8d63f626e8a15e1ff02d") {
+    // Only this revision predates the inventory. Pin its reviewed callers;
+    // the first change can remove callers but cannot grant new ones.
+    const content = "com.autovoice.safety.ContentRules";
+    const wire = "com.autovoice.protocol.navigation.NavigationWire";
+    checkUsagePolicy(candidate, [
+      "android/:app/com.autovoice.app.navigation/" + wire,
+      "android/:app/com.autovoice.app/" + wire,
+      "android/:business/com.autovoice.business/" + content,
+      "android/:common/com.autovoice.common/" + wire,
+      "android/:common/com.autovoice.gatewayclient/" + wire,
+      "android/:engine/com.autovoice.voiceengine.arbiter/" + content,
+      "android/:engine/com.autovoice.voiceengine.local/" + content,
+      "android/:tts/com.autovoice.tts/" + content,
+      "server/:app/com.autovoice.server.app/" + wire,
+      "server/:app/com.autovoice.server.evaluation/" + wire,
+      "server/:content-safety/com.autovoice.server.safety/" + content,
+      "server/:gateway/com.autovoice.server.gateway/" + wire,
+    ]);
+  } else {
+    checkUsagePolicy(candidate, JSON.parse(execFileSync("git", ["show", commit + ":" + file], { cwd: root })));
+  }
+}
+
+// The first promotion from the pinned pre-guard main predates both families
+// of policy. Keep its original R09–R15 base, and pin A23/A26/S28 independently.
+export function policyTargets(commit) {
+  return commit === "87987096efa6db62af672a649bbbfb5968e50c0b"
+    ? { original: "f7bc04b4fe8516b2db6eba5fc047d08604a41169", inventory: "a0165bb62573674a4ecd8d63f626e8a15e1ff02d" }
+    : { original: commit, inventory: commit };
+}

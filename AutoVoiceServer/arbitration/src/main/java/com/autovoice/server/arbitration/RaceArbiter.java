@@ -1,12 +1,9 @@
 package com.autovoice.server.arbitration;
 
-import com.autovoice.server.contracts.Intent;
 import com.autovoice.server.contracts.dialogue.LlmProvider;
 import com.autovoice.server.contracts.NluHit;
 import com.autovoice.server.contracts.dialogue.Reply;
 import com.autovoice.server.contracts.SessionContext;
-import com.autovoice.server.businesscatalog.SpeakTexts;
-import com.autovoice.server.businesscatalog.SemanticPolicy;
 
 import java.lang.System.Logger;
 import java.lang.System.Logger.Level;
@@ -36,7 +33,6 @@ public final class RaceArbiter {
     private static final Logger LOGGER = System.getLogger(RaceArbiter.class.getName());
     static final long DEFAULT_NLU_GRACE_MS = 450;
 
-    private static final String SAFETY_TEXT = "网络开小差了，请稍后再试";
     private static final String ARBITER_CLOUD = "cloud";
     private static final String ROUTE_LLM = "llm";
     private static final String ROUTE_NLU_TRADITIONAL = "nlu-traditional";
@@ -111,9 +107,7 @@ public final class RaceArbiter {
 
     private void onNlu(Turn turn, NluHit hit, Throwable error) {
         turn.nluResolved = true;
-        if (error != null || hit == null || !SemanticPolicy.accepts(hit.candidate())
-                || (hit.candidate() != null
-                && !hit.candidate().turnId().equals(turn.utteranceId)) || !isPriorityNluCommand(hit.intent())) {
+        if (error != null || !CandidateRules.priority(hit, turn.utteranceId)) {
             if (!turn.llmFuture.isDone()) {
                 onEvent(turn.utteranceId, CloudArbiterEvent.pending(ROUTE_LLM, turn.segmentId));
             }
@@ -129,9 +123,7 @@ public final class RaceArbiter {
     }
 
     private void onLlm(Turn turn, Reply reply, Throwable error) {
-        if (error != null || reply == null || !SemanticPolicy.accepts(reply.candidate())
-                || (reply.candidate() != null
-                && !reply.candidate().turnId().equals(turn.utteranceId))) {
+        if (error != null || !CandidateRules.usable(reply, turn.utteranceId)) {
             turn.onlineFailed = true;
             if (turn.winner != null) return;
             if (turn.nluResolved) dispatchOnlineFailure(turn);
@@ -170,9 +162,7 @@ public final class RaceArbiter {
         if (turn.output.isDone()) return;
         turn.winner = Winner.NLU;
         turn.cancelTimers();
-        String speech = "apply".equals(hit.intent().intent()) ? "收到空调指令" : SpeakTexts.speak(hit.intent());
-        Reply reply = hit.candidate() == null ? Reply.ofAction(hit.intent(), speech)
-                : Reply.fromCandidate(hit.candidate(), turn.utteranceId, speech);
+        Reply reply = CandidateRules.reply(hit, turn.utteranceId);
         log(entry(turn.utteranceId, ROUTE_NLU_TRADITIONAL, "nlu_won"));
         onEvent(turn.utteranceId, CloudArbiterEvent.won(
                 ROUTE_NLU_TRADITIONAL, CloudArbiterEvent.Reason.PRIORITY, "nlu_won"));
@@ -212,7 +202,7 @@ public final class RaceArbiter {
         onEvent(turn.utteranceId, CloudArbiterEvent.won(
                 ROUTE_LLM, CloudArbiterEvent.Reason.LLM_TIMEOUT, "safety_timeout"));
         turn.output.complete(new ArbiterDecision(
-                Reply.ofText(SAFETY_TEXT), "safety_timeout", null));
+                CandidateRules.fallback(), "safety_timeout", null));
     }
 
     /** Terminal failure is not pending work. Preserve only the finite nlu rescue window. */
@@ -224,7 +214,7 @@ public final class RaceArbiter {
         log(entry(turn.utteranceId, ROUTE_LLM, "online_failed"));
         onEvent(turn.utteranceId, CloudArbiterEvent.won(
                 ROUTE_LLM, CloudArbiterEvent.Reason.LLM_FAILED, "online_failed"));
-        turn.output.complete(new ArbiterDecision(Reply.ofText(SAFETY_TEXT), "online_failed", null));
+        turn.output.complete(new ArbiterDecision(CandidateRules.fallback(), "online_failed", null));
     }
 
     private void post(Turn turn, Runnable message) {
@@ -288,19 +278,6 @@ public final class RaceArbiter {
         CompletableFuture<NluHit> nlu = CompletableFuture.completedFuture(null);
         return decide(nlu, llm.chat(text, ctx, utteranceId), ctx, utteranceId)
                 .thenApply(ArbiterDecision::reply);
-    }
-
-    private static boolean hasEmptySlots(Intent intent) {
-        return intent.slots() != null && intent.slots().isEmpty();
-    }
-
-    private static boolean isPriorityNluCommand(Intent intent) {
-        // BEGIN generated operations
-        if ("conversation".equals(intent.domain()) && "exit_dialogue".equals(intent.intent())) return true;
-        if ("navigation".equals(intent.domain()) && "stop_navigation".equals(intent.intent())) return hasEmptySlots(intent);
-        if (!"climate".equals(intent.domain())) return false;
-        return "apply".equals(intent.intent()) || "power_on".equals(intent.intent()) || "power_off".equals(intent.intent()) || "set_temperature".equals(intent.intent());
-        // END generated operations
     }
 
     private DecisionEntry entry(String utteranceId, String route, String reason) {

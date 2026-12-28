@@ -1,6 +1,7 @@
 package com.autovoice.app
 
-
+import com.autovoice.app.presentation.routeSummaries
+import com.autovoice.app.navigation.mapOverlay
 import android.content.Context
 import android.os.Bundle
 import android.service.voice.VoiceInteractionService
@@ -33,8 +34,6 @@ class AssistantService : VoiceInteractionService() {
     companion object {
         internal val readyGeneration = kotlinx.coroutines.flow.MutableStateFlow(0L)
         private var current: WeakReference<AssistantService>? = null
-        // Main-thread only. Suppressing the UI must not detach the active voice session.
-        internal var suspendOverlay: (() -> (() -> Unit))? = null
         internal fun tryWindow() = invokeWindow(false)
         internal fun invokeWindow(keyword: Boolean = true): Boolean {
             val service = current?.get() ?: return false
@@ -62,13 +61,15 @@ private class AssistantWindow(private val host: Context) : VoiceInteractionSessi
         problem = "麦克风或引擎未就绪，请在 AutoVoice 中检查"
     }
     private var presentation = 0L
-    private val suspendOverlay: () -> (() -> Unit) = {
+    private var unregisterOverlay: (() -> Unit)? = null
+
+    // Suppressing the UI must not detach the active voice session.
+    private fun suspendOverlay(): () -> Unit {
         val owner = presentation
         setUiEnabled(false)
-        val restore: () -> Unit = {
+        return {
             if (shown && presentation == owner) setUiEnabled(true)
         }
-        restore
     }
 
     override fun onPrepareShow(args: Bundle?, showFlags: Int) {
@@ -97,13 +98,13 @@ private class AssistantWindow(private val host: Context) : VoiceInteractionSessi
         setViewTreeLifecycleOwner(this@AssistantWindow)
         setViewTreeSavedStateRegistryOwner(this@AssistantWindow)
         setContent {
-            if (shown) com.autovoice.app.ui.AutoVoiceTheme(darkTheme = true) {
+            if (shown) com.autovoice.app.ui.AutoVoiceTheme(appDisplayOptions, darkTheme = true) {
                 val model = runtime?.model
                 LaunchedEffect(model) {
                     model?.dialogueExits?.first() ?: return@LaunchedEffect
                     if (shown && runtime?.model === model) close()
                 }
-                val state = model?.uiState?.collectAsState()?.value ?: UiState()
+                val state = model?.uiState?.collectAsState()?.value ?: initialUiState()
                 AssistantScreen(
                     state, problem, close,
                     onFinish = { model?.finishManualInput() },
@@ -122,7 +123,7 @@ private class AssistantWindow(private val host: Context) : VoiceInteractionSessi
         super.onShow(args, showFlags)
         lifecycle.currentState = Lifecycle.State.RESUMED
         shown = true
-        AssistantService.suspendOverlay = suspendOverlay
+        unregisterOverlay = mapOverlay.register(::suspendOverlay)
         problem = null
         keyword = args?.getBoolean(KEYWORD) == true
         if (!host.canListen() || !host.isAssistant()) {
@@ -141,7 +142,8 @@ private class AssistantWindow(private val host: Context) : VoiceInteractionSessi
 
     private fun release() {
         shown = false
-        if (AssistantService.suspendOverlay === suspendOverlay) AssistantService.suspendOverlay = null
+        unregisterOverlay?.invoke()
+        unregisterOverlay = null
         controller.cancel()
         runtime?.model?.dismissVisibleGuide()
         runtime?.model?.dismissNews()

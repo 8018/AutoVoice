@@ -153,7 +153,7 @@ test("Messages.kt device priority drift is rejected", (t) => {
   );
 });
 
-test("RaceArbiter cloud priority drift is rejected", (t) => {
+test("CandidateRules cloud priority drift is rejected", (t) => {
   expectDrift(
     t,
     ({ edit }) =>
@@ -163,7 +163,7 @@ test("RaceArbiter cloud priority drift is rejected", (t) => {
           'if ("conversation".equals(intent.domain()) && "exit_dialogue".equals(intent.intent())) return true;\n        if ("window".equals(intent.domain()) && "power_on".equals(intent.intent())) return true;',
         ),
       ),
-    /RaceArbiter\.isPriorityNluCommand.*source-only \[window\.power_on\]/,
+    /CandidateRules\.isPriorityNluCommand.*source-only \[window\.power_on\]/,
   );
 });
 
@@ -231,7 +231,7 @@ test("catalog entry removal is rejected even when the JSON is valid", (t) => {
         catalog.operations = catalog.operations.filter((entry) => entry.operationId !== "climate.power_on");
         return JSON.stringify(catalog);
       }),
-    /(OperationId\.kt.*source-only \[climate\.power_on\]|RaceArbiter\.isPriorityNluCommand.*source-only \[climate\.power_on\])/,
+    /(OperationId\.kt.*source-only \[climate\.power_on\]|CandidateRules\.isPriorityNluCommand.*source-only \[climate\.power_on\])/,
   );
 });
 
@@ -244,22 +244,27 @@ test("catalog priorityClass is authoritative for whitelist checks", (t) => {
         catalog.operations.find((entry) => entry.operationId === "climate.power_on").priorityClass = "standard";
         return JSON.stringify(catalog);
       }),
-    /(RaceArbiter\.isPriorityNluCommand.*source-only \[climate\.power_on\]|SegmentPipeline\.isAirConControl.*source-only \[climate\.power_on\])/,
+    /(CandidateRules\.isPriorityNluCommand.*source-only \[climate\.power_on\]|SegmentPipeline\.isAirConControl.*source-only \[climate\.power_on\])/,
   );
 });
 
-for (const [domain, helper] of [
-  ["navigation", "isNavigationStop"],
-  ["window", "isWindowPower"],
-  ["conversation", "isDialogueExit"],
+for (const helper of ["isNavigationStop", "isWindowPower", "isDialogueExit"]) {
+  test(`reject reintroduced ${helper} independently of generated priority`, t => {
+    expectDrift(t, ({ edit }) => edit(SOURCES.devicePriority,
+      source => source + `\nfun ${helper}(): Boolean = true`), new RegExp(helper));
+  });
+}
+
+for (const [before, after] of [
+  ["input.domain == domain &&", "input.domain == domain ||"],
+  ["退出导航", "不要退出导航"],
+  ["WINDOW_POWER_ON", "WINDOW_POWER_OFF"],
+  ["stop_navigation", "navigate"],
+  ["exit_dialogue", "enter_chat"],
 ]) {
-  test(`reject widened ${helper} independently of generated priority`, t => {
-    expectDrift(
-      t,
-      ({ edit }) => edit(SOURCES.devicePriority, source =>
-        source.replace(new RegExp(String.raw`(fun ${helper}\(\): Boolean =\s*domain == "${domain}") &&`), "$1 ||")),
-      new RegExp(helper),
-    );
+  test(`reject generated local command drift in ${before}`, t => {
+    expectDrift(t, ({ edit }) => edit(SOURCES.deviceCommands,
+      source => source.replace(before, after)), /DeviceCommand/);
   });
 }
 

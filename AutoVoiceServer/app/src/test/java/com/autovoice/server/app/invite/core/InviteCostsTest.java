@@ -259,4 +259,30 @@ class InviteCostsTest {
         assertTrue(open(86401).charge(owner, 100, 10));
         assertFalse(open(86401 + 8 * 3600).charge(owner, 1, 0));
     }
+
+    @Test void sameAttemptCannotDebitTwiceAndAnInterruptedAttemptStaysHeld() throws Exception {
+        var db = open(0);
+        var owner = activate(db);
+        String attempt = uuid();
+        var quote = new Quote(DEEPSEEK, 100_000, 1);
+        race(i -> open(0).reserve(owner, attempt, quote));
+        assertTrue(db.reserve(owner, uuid(), quote));
+        assertEquals(2, db.members().getFirst().modelUnits());
+        assertEquals(200_000, db.costs().today().heldNanos());
+        db.settle(attempt, receipt(36_160));
+        open(0).settle(attempt, receipt(44_000));
+        assertEquals(new Totals(36_160, 100_000, 2, 1, 2, 3, 4, 5, 6), open(0).costs().today());
+        try (var connection = DriverManager.getConnection("jdbc:sqlite:" + dir.resolve("db"));
+             var query = connection.createStatement();
+             var rows = query.executeQuery("SELECT attempt,amount,ceiling,units FROM invite_cost ORDER BY amount DESC")) {
+            assertTrue(rows.next());
+            assertEquals(attempt, rows.getString("attempt"));
+            assertEquals(36_160, rows.getLong("amount"));
+            assertEquals(1, rows.getInt("units"));
+            assertTrue(rows.next());
+            assertNull(rows.getObject("amount"));
+            assertEquals(100_000, rows.getLong("ceiling"));
+            assertFalse(rows.next());
+        }
+    }
 }

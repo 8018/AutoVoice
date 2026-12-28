@@ -13,15 +13,16 @@ class DeviceCandidate private constructor(val turnId: String, val result: Result
     companion object {
         fun from(turnId: String, intent: Intent): DeviceCandidate {
             require(turnId.isNotBlank())
-            val result = when {
-                intent.schemaVersion != "1.0" || intent.confidence !in 0.0..1.0 ->
-                    Error("invalid_result")
-                intent.isUnknown() -> Miss
-                !intent.isImmediateLocalCommand() -> Error("unsupported")
-                intent.slots.isNotEmpty() -> Error("invalid_result")
-                else -> Action(intent.copy(slots = emptyMap()))
-            }
-            return DeviceCandidate(turnId, result)
+            return DeviceCandidate(turnId, classify(intent))
+        }
+
+        fun classify(intent: Intent): Result = when {
+            intent.schemaVersion != "1.0" || intent.confidence !in 0.0..1.0 ->
+                Error("invalid_result")
+            intent.isUnknown() -> Miss
+            !intent.isImmediateLocalCommand() -> Error("unsupported")
+            intent.slots.isNotEmpty() -> Error("invalid_result")
+            else -> Action(intent.copy(slots = emptyMap()))
         }
     }
 }

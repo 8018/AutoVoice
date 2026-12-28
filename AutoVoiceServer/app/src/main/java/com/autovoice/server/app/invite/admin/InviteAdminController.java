@@ -24,10 +24,13 @@ import java.util.Map;
 @ConditionalOnProperty(name = "autovoice.invite.enabled", havingValue = "true")
 public class InviteAdminController {
     private final InviteStore store;
+    private final CostLedger ledger;
     private final String token;
 
-    public InviteAdminController(InviteStore store, @Value("${autovoice.invite.service-token:}") String token) {
+    public InviteAdminController(InviteStore store, CostLedger ledger,
+                                 @Value("${autovoice.invite.service-token:}") String token) {
         this.store = store;
+        this.ledger = ledger;
         this.token = token;
     }
 
@@ -44,7 +47,7 @@ public class InviteAdminController {
 
     @GetMapping("/costs")
     CostLedger.Summary costs() {
-        return store.costs();
+        return ledger.costs();
     }
 
     // Reject missing, fractional or coerced amounts and cycles before they reach the ledger.
@@ -64,7 +67,7 @@ public class InviteAdminController {
             throw new IllegalArgumentException();
         }
         var service = CostLedger.Service.valueOf(input.path("service").asText(""));
-        store.invoice(new CostLedger.Invoice(date, service, integer(input.path("nanos"))));
+        ledger.invoice(new CostLedger.Invoice(date, service, integer(input.path("nanos"))));
         return Map.of("ok", true);
     }
 
@@ -74,7 +77,7 @@ public class InviteAdminController {
         long cycle = integer(input.path("expectedCycle"));
         if (!confirmation.isBoolean() || !confirmation.booleanValue() || cycle == 0)
             throw new IllegalArgumentException();
-        if (!store.resetCosts(cycle)) throw new InviteDenied("cycle_changed");
+        if (!ledger.resetCosts(cycle)) throw new InviteDenied("cycle_changed");
         return Map.of("ok", true);
     }
 

@@ -5,6 +5,8 @@ import com.autovoice.server.contracts.cost.CostLedger.Service;
 import com.autovoice.server.contracts.AttemptTicket;
 
 import com.autovoice.server.contracts.Intent;
+import com.autovoice.server.businesscatalog.PendingSpeech;
+import com.autovoice.server.businesscatalog.speech.OnlineAudioSink;
 import com.autovoice.server.businesscatalog.speech.RealtimeChatProvider;
 import com.autovoice.server.businesscatalog.speech.RealtimeChatSession;
 import com.autovoice.server.businesscatalog.speech.RealtimeChatSink;
@@ -336,6 +338,7 @@ final class RealtimeChatBridge implements AutoCloseable {
 
             private String responseSegment;
             private boolean responseStarted;
+            private PendingSpeech pending = new PendingSpeech();
 
             private String responseSegment() {
                 if (responseSegment == null) {
@@ -346,6 +349,7 @@ final class RealtimeChatBridge implements AutoCloseable {
 
             @Override public void onUserSpeechStarted() {
                 emitIfLive(generation, () -> {
+                    pending = new PendingSpeech();
                     responseSegment = null;
                     responseStarted = false;
                     SessionContext value = connection.ctx;
@@ -384,14 +388,29 @@ final class RealtimeChatBridge implements AutoCloseable {
             }
 
             @Override public void onChunk(byte[] pcm) {
-                if (pcm != null && pcm.length > 0) {
-                    emitIfLive(generation, () -> output(generation).sendBinary(webSocket, pcm));
-                }
+                if (pcm != null && pcm.length > 0) emitIfLive(generation, () -> pending.chunk(pcm));
             }
 
             @Override public void onReplyText(String text, boolean isFinal) {
-                if (text == null || text.isBlank()) return;
+                if (text != null && !text.isBlank()) emitIfLive(generation, () -> pending.text(text, isFinal));
+            }
+
+            @Override public void onComplete(String text, Intent intent, String asrText) {
                 emitIfLive(generation, () -> {
+                    // A chat adapter has no independent grant, even if its transcript claims one.
+                    if (!responseStarted) onStart(24_000, 1, "pcm_s16le");
+                    var response = pending;
+                    pending = new PendingSpeech();
+                    response.deliver(checkedOutput, text, intent, "");
+                });
+            }
+
+            private final OnlineAudioSink checkedOutput = new OnlineAudioSink() {
+                @Override public void onChunk(byte[] pcm) {
+                    output(generation).sendBinary(webSocket, pcm);
+                }
+
+                @Override public void onReplyText(String text, boolean isFinal) {
                     Map<String, Object> payload = new LinkedHashMap<>();
                     payload.put("segmentId", responseSegment());
                     payload.put("text", text);
@@ -399,13 +418,9 @@ final class RealtimeChatBridge implements AutoCloseable {
                     payload.put("chat", true);
                     payload.put("chatId", generation.chatId);
                     output(generation).send(webSocket, "reply_partial", payload);
-                });
-            }
+                }
 
-            @Override public void onComplete(String text, Intent intent, String asrText) {
-                emitIfLive(generation, () -> {
-                    // Function-only exit_chat still emits a complete empty stream for one client path.
-                    if (!responseStarted) onStart(24_000, 1, "pcm_s16le");
+                @Override public void onComplete(String text, Intent intent, String asrText) {
                     Map<String, Object> payload = new LinkedHashMap<>();
                     payload.put("segmentId", responseSegment());
                     payload.put("chat", true);
@@ -425,8 +440,8 @@ final class RealtimeChatBridge implements AutoCloseable {
                     } else output(generation).send(webSocket, "audio_reply_end", payload);
                     responseSegment = null;
                     responseStarted = false;
-                });
-            }
+                }
+            };
 
             @Override public void onError(Throwable failure) {
                 synchronized (RealtimeChatBridge.this) { fail(generation, "CHAT_STREAM_FAILED"); }

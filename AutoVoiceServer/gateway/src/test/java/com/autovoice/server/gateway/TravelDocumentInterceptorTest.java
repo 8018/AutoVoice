@@ -49,6 +49,28 @@ class TravelDocumentInterceptorTest {
         assertEquals(3,frames.size());
     }
 
+    @Test void documentsCannotSupplyVehicleReceiptsInTextOrSpeech() {
+        for (String ending : List.of("均已关闭。", "**已经打开了**", "已经关好了。")) {
+            var frames = new ArrayList<String>();
+            var gate = new TravelDocumentInterceptor(() -> true,
+                    (op, text, speech) -> frames.add(op + ":" + speech));
+            gate.accept("start", "");
+            gate.accept("delta", "所有车窗");
+            gate.accept("delta", ending);
+            gate.accept("complete", "");
+            assertEquals(List.of("start:", "error:"), frames);
+            assertFalse(gate.accept("delta", "late"));
+        }
+        var allowed = new ArrayList<String>();
+        var news = new TravelDocumentInterceptor(() -> true, (op, body) -> allowed.add(op));
+        news.accept("start", "");
+        news.accept("delta", "新款车窗膜已经开始销售。服务窗口已经关闭。");
+        news.accept("delta", "车窗已经打开");
+        news.accept("delta", "了吗？");
+        news.accept("complete", "");
+        assertEquals(List.of("start", "delta", "delta", "complete"), allowed);
+    }
+
     @Test void revocationAndTerminalStateRejectLateContent() {
         AtomicBoolean admitted = new AtomicBoolean(true);
         List<String> frames = new ArrayList<>();

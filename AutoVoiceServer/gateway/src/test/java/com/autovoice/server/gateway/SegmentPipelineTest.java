@@ -7,6 +7,7 @@ import com.autovoice.server.contracts.asr.AsrProvider;
 import com.autovoice.server.arbitration.DecisionEntry;
 import com.autovoice.server.contracts.Intent;
 import com.autovoice.server.contracts.dialogue.LlmProvider;
+import com.autovoice.server.businesscatalog.ActionPolicy;
 import com.autovoice.server.businesscatalog.speech.OnlineSpeechProvider;
 import com.autovoice.server.businesscatalog.speech.OnlineSpeechResult;
 import com.autovoice.server.businesscatalog.speech.OnlineAudioSink;
@@ -19,7 +20,6 @@ import com.autovoice.server.contracts.SlotValue;
 import com.autovoice.server.contracts.telemetry.TelemetryEvent;
 import com.autovoice.server.contracts.telemetry.TelemetryRecorder;
 import com.autovoice.server.contracts.telemetry.TelemetryStages;
-import com.autovoice.server.nlu.NluService;
 import com.autovoice.server.speechclassic.ClassicOnlineSpeechProvider;
 import com.autovoice.server.speechqwenomni.BusinessSpeechDelegate;
 import com.autovoice.server.speechqwenomni.HybridBusinessChatSpeechProvider;
@@ -62,7 +62,7 @@ class SegmentPipelineTest {
             }
             public String id(){return "failure-test";}
         };
-        var pipeline=new SegmentPipeline(provider,arbiter(),input -> offlineRaw.thenApply(raw -> Optional.empty()), sink,recorder);
+        var pipeline=new SegmentPipeline(provider,arbiter(),(turnId, input, context) -> offlineRaw.thenApply(raw -> Optional.empty()), sink,recorder);
         var audio=new OnlineAudioSink(){
             public void onStart(int rate,int channels,String encoding){audioEvents.add("start");}
             public void onChunk(byte[] pcm){audioEvents.add("chunk");}
@@ -114,8 +114,10 @@ class SegmentPipelineTest {
     }
 
     static LlmProvider llmAction() {
-        return (t, ctx) -> CompletableFuture.completedFuture(
-                Reply.ofAction(windowIntent(), "好的，车窗已打开"));
+        return (t, ctx) -> {
+            ActionPolicy.forRequest(t, ctx, com.autovoice.server.businesscatalog.VehicleAgentTools.definitions());
+            return CompletableFuture.completedFuture(Reply.ofAction(windowIntent(), "好的，车窗已打开"));
+        };
     }
 
     static LlmProvider llmText(String text) {
@@ -146,17 +148,17 @@ class SegmentPipelineTest {
     }
 
     /** 模拟 NLU 返回优先候选。 */
-    static NluService offline(String text) {
-        return input -> java.util.concurrent.CompletableFuture.completedFuture(
+    static TurnRecognizer offline(String text) {
+        return (turnId, input, context) -> java.util.concurrent.CompletableFuture.completedFuture(
                 java.util.Optional.of(new com.autovoice.server.contracts.NluHit(input,
                     com.autovoice.server.contracts.Intent.of("1.0", "climate", "power_on", java.util.Map.of(), 1.0, "rexuninlu", null))));
     }
 
-    static NluService offlineMiss() {
-        return NluService.NONE;
+    static TurnRecognizer offlineMiss() {
+        return TurnRecognizer.NONE;
     }
 
-    SegmentPipeline pipeline(AsrProvider asr, NluService offline) {
+    SegmentPipeline pipeline(AsrProvider asr, TurnRecognizer offline) {
         return new SegmentPipeline(new ClassicOnlineSpeechProvider(asr, llmAction()), arbiter(),
                 offline, sink, recorder);
     }
@@ -177,7 +179,7 @@ class SegmentPipelineTest {
             llmText.complete(text);
             return llmReply;
         });
-        var pipeline = new SegmentPipeline(online, arbiter(), text -> {
+        var pipeline = new SegmentPipeline(online, arbiter(), (turnId, text, turnContext) -> {
             nluText.complete(text);
             return nluReply;
         }, sink, recorder);
@@ -211,12 +213,12 @@ class SegmentPipelineTest {
     }
 
     @Test void bothBusinessBackendsCheckCurrentVoiceAndTextEvenForAnAlternateModel() throws Exception {
-        for (String text : List.of("打开空调。", "关窗", "打开车窗。")) {
+        for (String text : List.of("打开空调。", "关窗", "打开车窗。", "开窗", "不要开窗", "“开窗”")) {
             var classic = new ClassicOnlineSpeechProvider(asr(text), llmAction());
             try (var hybrid = new HybridBusinessChatSpeechProvider(asr(text),
                     BusinessSpeechDelegate.bind(classic, classic::completeBusinessText),
                     online(CompletableFuture.failedFuture(new AssertionError("unexpected chat"))))) {
-                boolean authorized = "打开车窗。".equals(text);
+                boolean authorized = "打开车窗。".equals(text) || "开窗".equals(text);
                 for (var result : List.of(classic.process(PCM, CTX, "classic").get(2, TimeUnit.SECONDS),
                         hybrid.process(PCM, CTX, "hybrid").get(2, TimeUnit.SECONDS),
                         classic.processText(text, CTX, "classic-text").get(2, TimeUnit.SECONDS),
@@ -226,6 +228,118 @@ class SegmentPipelineTest {
                 }
             }
         }
+    }
+
+    @Test void benignFirstFrameCannotReleaseUnverifiedSpeechOrActions() {
+        for (String receipt : List.of("好的，车窗已打开", "车窗都已打开", "车窗全部已经关闭", "车窗已被打开", "车窗都已经被打开了",
+                "车窗现已关闭", "所有车窗均已关闭", "车窗现在已经打开了", "车窗没有打开，但已经关闭了", "已经为您打开了")) {
+            verifyBlockedReceipt(receipt);
+        }
+    }
+
+    private void verifyBlockedReceipt(String receipt) {
+        for (boolean action : List.of(true, false)) {
+            var events = new ArrayList<String>();
+            var streaming = new OnlineSpeechProvider() {
+                public String id() { return "test"; }
+                public CompletableFuture<OnlineSpeechResult> process(byte[] pcm, SessionContext ctx, String id) {
+                    throw new AssertionError("expected stream");
+                }
+                public CompletableFuture<OnlineSpeechResult> process(byte[] pcm, SessionContext ctx, String id,
+                        OnlineAudioSink out, OnlineAsrSink asr) {
+                    asr.onResult("不要开窗", true);
+                    out.onStart(24000, 1, "pcm_s16le");
+                    out.onReplyText("好的", false);
+                    out.onChunk(new byte[]{1, 2});
+                    out.onReplyText(receipt, true);
+                    out.onComplete(receipt, action ? windowIntent() : null, "开窗");
+                    return CompletableFuture.completedFuture(new OnlineSpeechResult(
+                            Reply.ofAudio("audio/wav", PCM, receipt, action ? windowIntent() : null), "开窗"));
+                }
+            };
+            var pipeline = new SegmentPipeline(streaming, arbiter(), offlineMiss(), sink, recorder);
+            var result = pipeline.handleSegment(PCM, CTX, "turn", "seg", new OnlineAudioSink() {
+                public void onChunk(byte[] data) { events.add("pcm"); }
+                public void onReplyText(String text, boolean last) { events.add(text); }
+                public void onComplete(String text, Intent intent, String transcript) {
+                    if (intent != null || text.contains("车窗")) events.add("action");
+                }
+            });
+            assertEquals(List.of(), events);
+            assertNull(result.intent());
+            assertNull(result.audio());
+            assertEquals("请再说一次需要的车辆操作", result.speakText());
+        }
+    }
+
+    @Test void anUnrelatedFinalCannotOverwriteSplitOrImplicitStreamReceipts() {
+        for (var fragments : List.of(List.of("车窗", "均已关闭"), List.of("已为您关闭了"), List.of("好的"))) {
+            var streaming = new OnlineSpeechProvider() {
+                public String id() { return "test"; }
+                public CompletableFuture<OnlineSpeechResult> process(byte[] pcm, SessionContext ctx, String id) {
+                    throw new AssertionError("expected stream");
+                }
+                public CompletableFuture<OnlineSpeechResult> process(byte[] pcm, SessionContext ctx, String id,
+                        OnlineAudioSink out, OnlineAsrSink asr) {
+                    out.onStart(24000, 1, "pcm_s16le");
+                    out.onChunk(new byte[]{1, 2});
+                    fragments.forEach(part -> out.onReplyText(part, false));
+                    out.onReplyText("晴天", true);
+                    out.onComplete("晴天", null);
+                    if (fragments.equals(List.of("好的"))) {
+                        asr.onResult("开窗", true);
+                        ActionPolicy.forRequest("开窗", ctx, com.autovoice.server.businesscatalog.VehicleAgentTools.definitions());
+                        return CompletableFuture.completedFuture(new OnlineSpeechResult(
+                                Reply.ofAction(windowIntent(), "车窗已打开"), "开窗"));
+                    }
+                    asr.onResult("不要开窗", true);
+                    return CompletableFuture.completedFuture(new OnlineSpeechResult(
+                            Reply.ofAudio("audio/wav", PCM, "晴天", null), ""));
+                }
+            };
+            var events = new ArrayList<String>();
+            var pipeline = new SegmentPipeline(streaming, arbiter(), offlineMiss(), sink, recorder);
+            var result = pipeline.handleSegment(PCM, CTX, "turn", "seg", new OnlineAudioSink() {
+                public void onChunk(byte[] data) { events.add("pcm"); }
+                public void onReplyText(String text, boolean last) { events.add(text); }
+                public void onComplete(String text, Intent intent) { events.add(text); }
+            });
+            assertEquals(List.of(ActionPolicy.CLARIFICATION), events);
+            assertEquals(ActionPolicy.CLARIFICATION, result.speakText());
+            assertNull(result.audio());
+        }
+    }
+
+    @Test void alternateProvidersCannotRegrantMissingToolsForTextOrIndependentAsr() {
+        var provider = new OnlineSpeechProvider() {
+            public String id() { return "alternate"; }
+            public CompletableFuture<OnlineSpeechResult> process(byte[] pcm, SessionContext ctx, String id) {
+                if (!"missing".equals(id))
+                    ActionPolicy.forRequest("开窗", ctx, com.autovoice.server.businesscatalog.VehicleAgentTools.definitions());
+                if ("revoked".equals(id)) ActionPolicy.forRequest("开窗", ctx, List.of());
+                return CompletableFuture.completedFuture(new OnlineSpeechResult(
+                        Reply.ofAction(windowIntent(), "车窗已打开"), "开窗"));
+            }
+            public CompletableFuture<OnlineSpeechResult> process(byte[] pcm, SessionContext ctx, String id,
+                    OnlineAudioSink out, OnlineAsrSink asr) {
+                asr.onResult("开窗", true);
+                return process(pcm, ctx, id);
+            }
+        };
+        var pipeline = new SegmentPipeline(provider, arbiter(), offlineMiss(), sink, recorder);
+        var endpoint = new GatewayTextEndpoint((text, ctx, id) -> provider.process(PCM, ctx, id));
+        int actions = 0;
+        for (String id : List.of("allowed", "revoked", "missing", "fresh")) {
+            var request = new GatewayTextEndpoint.TextRequest("r", id, "s", "开窗");
+            for (var result : List.of(pipeline.handleSegment(PCM, CTX, id),
+                    endpoint.process(request, CTX, new CompletableFuture<>()))) {
+                boolean allowed = "allowed".equals(id) || "fresh".equals(id);
+                assertEquals(allowed, result.intent() != null);
+                assertEquals(allowed, result.speakText().contains("已打开"));
+                if (result.intent() != null) actions++;
+            }
+        }
+        assertEquals(4, actions);
     }
 
     @Test void audioCompletionCannotSmuggleWindowBeforeTheFinalReply() {
@@ -277,7 +391,7 @@ class SegmentPipelineTest {
             for (var reply : List.of(Reply.ofAction(windowIntent(), "车窗已打开"),
                     Reply.ofAudio("audio/wav", PCM, "车窗已打开", windowIntent()))) {
                 var candidate = CompletableFuture.completedFuture(new OnlineSpeechResult(reply, "打开车窗"));
-                NluService nlu = text -> "打开空调。".equals(text)
+                TurnRecognizer nlu = (turnId, text, context) -> "打开空调。".equals(text)
                         ? new CompletableFuture<>() : CompletableFuture.completedFuture(Optional.empty());
                 var pipeline = new SegmentPipeline(online(candidate), arbiter(), nlu, sink, recorder);
                 var result = pipeline.handleSegment(PCM, CTX, "turn", "seg", OnlineAudioSink.NOOP,
@@ -398,7 +512,7 @@ class SegmentPipelineTest {
     @Test
     void s2sChunksStayBehindCloudGateUntilOfflineMissIsKnown() throws Exception {
         CompletableFuture<Optional<String>> offlineRaw = new CompletableFuture<>();
-        NluService delayedOffline = input -> offlineRaw.thenApply(raw -> Optional.empty());
+        TurnRecognizer delayedOffline = (turnId, input, context) -> offlineRaw.thenApply(raw -> Optional.empty());
         List<String> audioEvents = new java.util.concurrent.CopyOnWriteArrayList<>();
         OnlineSpeechProvider streaming = new OnlineSpeechProvider() {
             @Override public CompletableFuture<OnlineSpeechResult> process(
@@ -435,7 +549,7 @@ class SegmentPipelineTest {
     @Test
     void s2sChunksReleaseWhenCloudArbiterGraceExpires() {
         CompletableFuture<Optional<String>> offlineRaw = new CompletableFuture<>();
-        NluService delayedOffline = input -> offlineRaw.thenApply(raw -> Optional.empty());
+        TurnRecognizer delayedOffline = (turnId, input, context) -> offlineRaw.thenApply(raw -> Optional.empty());
         List<String> audioEvents = new java.util.concurrent.CopyOnWriteArrayList<>();
         OnlineSpeechProvider streaming = new OnlineSpeechProvider() {
             @Override public CompletableFuture<OnlineSpeechResult> process(
@@ -545,7 +659,7 @@ class SegmentPipelineTest {
         };
         RaceArbiter arb = arbiter();
         CompletableFuture<Optional<String>> offlineRaw = new CompletableFuture<>();
-        NluService pendingOffline = input -> offlineRaw.thenApply(raw -> Optional.empty());
+        TurnRecognizer pendingOffline = (turnId, input, context) -> offlineRaw.thenApply(raw -> Optional.empty());
         SegmentPipeline p = new SegmentPipeline(hung, arb, pendingOffline, sink, recorder);
         CompletableFuture<Void> stopWaiting = new CompletableFuture<>();
 
@@ -566,7 +680,7 @@ class SegmentPipelineTest {
     void stopWaitingNeverReleasesBufferedAudioPastGate() throws Exception {
         // 输出权限撤销后，即使在线候选自行完成，缓冲音频也永不过仲裁门。
         CompletableFuture<Optional<String>> offlineRaw = new CompletableFuture<>();
-        NluService delayedOffline = input -> offlineRaw.thenApply(raw -> Optional.empty());
+        TurnRecognizer delayedOffline = (turnId, input, context) -> offlineRaw.thenApply(raw -> Optional.empty());
         List<String> audioEvents = new java.util.concurrent.CopyOnWriteArrayList<>();
         CountDownLatch entered = new CountDownLatch(1);
         OnlineSpeechProvider streaming = new OnlineSpeechProvider() {
@@ -614,7 +728,7 @@ class SegmentPipelineTest {
 
     @Test
     void asrFailureCannotStartNlu() {
-        var p = pipeline(asrFails(), input -> { throw new AssertionError("no ASR final"); });
+        var p = pipeline(asrFails(), (turnId, input, context) -> { throw new AssertionError("no ASR final"); });
         assertNull(p.handleSegment(PCM, CTX, "u-1").intent());
         assertEquals("asr_failed_fallback", log.get(0).reason());
     }
@@ -634,7 +748,7 @@ class SegmentPipelineTest {
     @Test
     void asrFailureOfflineSlowTimesOutFallsBack() {
         // ASR 失败 + 离线在 ASR_FAIL_WAIT 之后才到 → 窗口超时，仍走 asr_failed_fallback
-        NluService slowOffline = input -> new CompletableFuture<>();
+        TurnRecognizer slowOffline = (turnId, input, context) -> new CompletableFuture<>();
         SegmentPipeline p = pipeline(asrFails(), slowOffline);
         SegmentPipeline.SegmentResult r = p.handleSegment(PCM, CTX, "u-1");
         assertEquals("asr_failed_fallback", log.get(0).reason());
@@ -697,5 +811,25 @@ class SegmentPipelineTest {
         assertTrue(asrEvent.payload().containsKey("error"), "ASR 失败事件应带 error");
 
         assertTrue(events.stream().noneMatch(e -> "nlu-traditional".equals(e.payload().get("route"))));
+    }
+
+    @Test void bothBusinessBackendsRejectContradictionsInVoiceAndText() throws Exception {
+        for (String receipt : List.of("车窗现已关闭", "所有车窗均已关闭", "车窗现在已经关上了", "车窗已打开。随后又关上了")) {
+            LlmProvider model = (t, ctx) -> {
+                ActionPolicy.forRequest(t, ctx, com.autovoice.server.businesscatalog.VehicleAgentTools.definitions());
+                return CompletableFuture.completedFuture(Reply.ofAction(windowIntent(), receipt));
+            };
+            var classic = new ClassicOnlineSpeechProvider(asr("打开车窗"), model);
+            try (var hybrid = new HybridBusinessChatSpeechProvider(asr("打开车窗"),
+                    BusinessSpeechDelegate.bind(classic, classic::completeBusinessText), null)) {
+                for (var result : List.of(classic.process(PCM, CTX, "classic").get(2, TimeUnit.SECONDS),
+                        hybrid.process(PCM, CTX, "hybrid").get(2, TimeUnit.SECONDS),
+                        classic.processText("打开车窗", CTX, "ct").get(2, TimeUnit.SECONDS),
+                        hybrid.processText("打开车窗", CTX, "ht").get(2, TimeUnit.SECONDS))) {
+                    assertNull(result.reply().intent());
+                    assertEquals(ActionPolicy.CLARIFICATION, result.reply().speakText());
+                }
+            }
+        }
     }
 }

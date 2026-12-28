@@ -1,5 +1,6 @@
 package com.autovoice.localcommandrules
 
+import com.autovoice.voicecore.DeviceCommand
 import com.autovoice.voicecore.Intent
 import com.autovoice.voicecore.SlotValue
 
@@ -46,7 +47,7 @@ object LocalCommandRules {
     private val NUMBER_REGEX = Regex("""\d+(\.\d+)?""")
 
     /** Closed offline grammar: exact phrases only, avoiding substring exits in normal requests. */
-    val STOP_NAVIGATION_COMMANDS = Intent.STOP_NAVIGATION_COMMANDS
+    val STOP_NAVIGATION_COMMANDS = DeviceCommand.STOP_NAVIGATION_COMMANDS
 
     private fun navigationStop(command: String, source: String): Intent? {
         val text = command.filterNot { it.isWhitespace() }.trimEnd('。', '！', '.', '!')

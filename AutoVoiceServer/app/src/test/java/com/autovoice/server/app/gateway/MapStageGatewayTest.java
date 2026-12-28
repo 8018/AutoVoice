@@ -22,7 +22,7 @@ import com.autovoice.server.skillmcp.McpSkillRegistry;
 import com.autovoice.server.skillmcp.RegistrySnapshot;
 import com.autovoice.server.navigationcap.NavigationCapability;
 import com.autovoice.server.navigationcap.MapBindingFixture;
-import com.autovoice.server.nlu.NluService;
+import com.autovoice.server.gateway.TurnRecognizer;
 import com.autovoice.server.session.SessionRegistry;
 import com.autovoice.server.speechclassic.ClassicOnlineSpeechProvider;
 import com.autovoice.server.speechqwenomni.BusinessSpeechDelegate;
@@ -75,7 +75,7 @@ class MapStageGatewayTest {
 
     private static VoiceGatewayHandler gateway(OnlineSpeechProvider provider, long timeout) {
         return new VoiceGatewayHandler(provider, (t,c) -> Reply.ofAudio("audio/wav", new byte[]{1}),
-                NluService.NONE, new SessionRegistry(), GatewayOptions.builder()
+                TurnRecognizer.NONE, new SessionRegistry(), GatewayOptions.builder()
                 .safetyTimeoutMs(timeout).turnTerminalEnabled(true).build());
     }
 

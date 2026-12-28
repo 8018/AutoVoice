@@ -9,7 +9,7 @@ import java.util.concurrent.TimeUnit
 
 class NavigationTaskUseCaseTest {
     private val operations = mutableListOf<NavigationOperation>()
-    private val tasks = NavigationTaskUseCase(3, dispatch = { operations.add(it) })
+    private val tasks = NavigationTaskUseCase(3, tasks = FakeTaskPort(), dispatch = { operations.add(it) })
     private val trip = Trip(Purpose.NAVIGATE, listOf("a", "b").map {
         Stop(it, it, listOf(Place(it, it, Point(31.1, 121.1, Crs.GCJ02), evidenceRef = "ev-$it")))
     })
@@ -69,7 +69,7 @@ class NavigationTaskUseCaseTest {
 
     @Test fun noEffectIsDispatchedBeforeTheStateIsVisibleAndAnOperationIsOneShot() {
         lateinit var owner: NavigationTaskUseCase
-        owner = NavigationTaskUseCase(7, dispatch = { op ->
+        owner = NavigationTaskUseCase(7, tasks = FakeTaskPort(), dispatch = { op ->
             assertEquals(op.identity, owner.current!!.key)
             operations.add(op)
             if (op.effect is TripEffect.Prepare) {
@@ -150,5 +150,22 @@ class NavigationTaskUseCaseTest {
         assertEquals(Admission.STALE, tasks.submit(voice, TripEvent.ChooseRoute("p", "road2", 800)))
         assertEquals(before, tasks.current)
         assertEquals(1, operations.size)
+    }
+
+    @Test fun identicalOperationFromPreviousBindingCannotPrepareReplacement() {
+        fun start(owner: NavigationTaskUseCase, epoch: Long): NavigationOperation {
+            owner.submit(owner.capture("offer", epoch), TripEvent.Offer(trip))
+            owner.submit(owner.capture("confirm", epoch), TripEvent.Confirm("confirm"))
+            return operations.last()
+        }
+        val old = start(tasks, 3)
+        tasks.close()
+        val next = NavigationTaskUseCase(4, dispatch = operations::add, tasks = FakeTaskPort())
+        val current = start(next, 4)
+        assertEquals(old.identity, current.identity)
+        assertFalse(next.owns(old))
+        assertEquals(Admission.STALE, next.complete(old, TripEvent.Prepared("confirm", true)))
+        assertEquals(Admission.ACCEPTED, next.complete(current, TripEvent.Prepared("confirm", true)))
+        assertEquals(1, operations.count { it.effect is TripEffect.Start })
     }
 }

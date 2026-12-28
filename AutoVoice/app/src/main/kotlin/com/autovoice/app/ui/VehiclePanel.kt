@@ -1,5 +1,6 @@
 package com.autovoice.app.ui
 
+import com.autovoice.app.theme.AutoVoiceColors
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -20,8 +21,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import com.autovoice.app.VehicleUiState
-import com.autovoice.business.vehicle.toDigitsString
+import com.autovoice.app.presentation.VehicleUiState
+import com.autovoice.business.format.toDigitsString
 
 /** 车辆状态只读展示；不提供看似可点击、实际无效的车控按钮。 */
 @Composable

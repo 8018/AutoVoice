@@ -8,9 +8,10 @@
  *   node tools/arch-guard.mjs --full  (always compares against the Git baseline)
  */
 import { execFileSync } from "node:child_process";
+import { randomUUID } from "node:crypto";
 import fs from "node:fs";
 import { checkSizeRatchet } from "./source-size.mjs";
-import { checkOneWayRatchet, requiresRatchet } from "./architecture-ratchet.mjs";
+import { checkOneWayRatchet, requiresRatchet, checkSharedUsage, policyTargets } from "./architecture-ratchet.mjs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -143,20 +144,44 @@ if (!python) {
 checkNoCrossDirSourceMounts();
 checkNoCommittedWebBundles();
 checkSizeRatchet(ROOT, fail);
-runCmd("node", ["--test", "tools/source-size.test.mjs", "tools/architecture-ratchet.test.mjs",
+runCmd("node", ["--test", "tools/android-package-graph.test.mjs", "tools/source-size.test.mjs", "tools/architecture-ratchet.test.mjs",
   "tools/ci-architecture-gate.test.mjs", "tools/guard-governance.test.mjs",
   "tools/run-navigation-replay.test.mjs", "shared/verify-jacoco-coverage.test.mjs"], { silent: true });
-if (checkRatchet) {
-  checkOneWayRatchet(ROOT, process.env.ARCH_GUARD_BASE_REF ?? "origin/dev", fail);
+try {
+  const hooks = execFileSync("git", ["config", "--get", "core.hooksPath"], { cwd: ROOT, encoding: "utf8" }).trim();
+  if (path.resolve(ROOT, hooks) !== path.join(ROOT, ".githooks")) throw Error("unexpected hooksPath");
+  fs.accessSync(path.join(ROOT, ".githooks/pre-commit"), fs.constants.X_OK);
+} catch {
+  console.warn("[ARCH-GUARD] Repository pre-commit not enabled. Maintainers: node tools/install-git-hooks.mjs");
+}
+try {
+  const ref = process.env.ARCH_GUARD_BASE_REF ?? "origin/dev";
+  const base = execFileSync("git", ["rev-parse", "--verify", "--end-of-options", ref + "^{commit}"],
+    { cwd: ROOT, encoding: "utf8" }).trim();
+  const { original, inventory } = policyTargets(base);
+  process.env.ARCH_GUARD_BASE_REF = inventory;
+  if (checkRatchet) checkOneWayRatchet(ROOT, original, fail);
+  checkSharedUsage(ROOT, inventory);
+  runCmd("node", ["tools/android-package-graph.mjs", "--policy"]);
+  if (python) runCmd(python, ["-B", "tools/test-guard-evidence.py", "-v"]);
+} catch (error) {
+  fail("ARCH-GUARD-R16", error.message, "Fetch the target revision and keep cycle and shared usage baselines within its limits.");
 }
 
 if (mode === "full" && failures.length === 0) {
+  // Stale XML must never satisfy a missing task. --rerun applies only to
+  // these test tasks, keeping compiler outputs eligible for incremental reuse.
+  for (const [dir, suite] of [
+    ["AutoVoice/dm", "com.autovoice.dm.DmArchitectureTest"],
+    ["AutoVoice/dm", "com.autovoice.dm.TransportBoundaryTest"],
+    ["AutoVoiceServer/app", "com.autovoice.server.app.ServerArchitectureGuardTest"],
+  ]) fs.rmSync(path.join(ROOT, dir, "build/test-results/test/TEST-" + suite + ".xml"), { force: true });
   const javaHome = detectJavaHome();
   const javaEnv = javaHome ? { JAVA_HOME: javaHome, PATH: `${path.join(javaHome, "bin")}${path.delimiter}${process.env.PATH}` } : {};
   const gradlew = IS_WIN ? "gradlew.bat" : "./gradlew";
 
   try {
-    runCmd(gradlew, ["verifyServerModuleBoundaries", ":app:test", "--tests", "com.autovoice.server.app.ServerArchitectureGuardTest",
+    runCmd(gradlew, ["verifyServerModuleBoundaries", ":app:test", "--rerun", "--tests", "com.autovoice.server.app.ServerArchitectureGuardTest",
       "--tests", "com.autovoice.server.app.AutoVoiceServerApplicationTest",
       "--tests", "com.autovoice.server.app.BusinessDialogueProviderTest",
       "--tests", "com.autovoice.server.app.ServerPublicApiTest",
@@ -215,7 +240,8 @@ if (mode === "full" && failures.length === 0) {
   }
 
   try {
-    runCmd(gradlew, ["verifyArchitecture", ":app:testIflytekDebugUnitTest", "--tests", "com.autovoice.app.ClientArchitectureGuardTest",
+    const buildId = randomUUID();
+    runCmd(gradlew, ["writeAndroidClassInputs", "-ParchitectureBuildId=" + buildId, "verifyArchitecture", ":app:testIflytekDebugUnitTest", "--tests", "com.autovoice.app.ClientArchitectureGuardTest",
       "--tests", "com.autovoice.app.navigation.NavigationEvidenceAdapterTest",
       "--tests", "com.autovoice.app.VoicePlatformTest",
       "--tests", "com.autovoice.app.ui.NavigationPanelTest",
@@ -227,7 +253,8 @@ if (mode === "full" && failures.length === 0) {
       "--tests", "com.autovoice.app.NavigationInputParityTest",
       "--tests", "com.autovoice.app.gateway.ContentEpochTest",
       "--tests", "com.autovoice.app.gateway.GatewayTtsAdapterTest",
-      ":dm:test", "--tests", "com.autovoice.dm.DmArchitectureTest",
+      ":dm:test", "--rerun", "--tests", "com.autovoice.dm.DmArchitectureTest",
+      "--tests", "com.autovoice.dm.TransportBoundaryTest",
       ":business:test", "--tests", "com.autovoice.business.BusinessGatewayBindingsTest",
       "--tests", "com.autovoice.business.navigation.NavigationEditCoordinatorTest",
       "--tests", "com.autovoice.business.navigation.InTripEditingTest",
@@ -246,6 +273,9 @@ if (mode === "full" && failures.length === 0) {
       env: javaEnv,
       shell: IS_WIN,
     });
+    runCmd("node", ["tools/android-package-graph.mjs"], { env: { ...javaEnv, ARCHITECTURE_BUILD_ID: buildId } });
+    runCmd("node", ["tools/test-transport-boundaries.mjs"], { env: javaEnv });
+    runCmd(python, ["-B", "tools/guard_evidence.py"], { env: { ...javaEnv, ARCHITECTURE_BUILD_ID: buildId } });
     runCmd("node", ["tools/test-android-boundaries.mjs"], { env: javaEnv });
   } catch (err) {
     fail("ARCH-GUARD-A99", `Android architecture guard failed: ${err.message}`, "Inspect the Gradle/ClientArchitectureGuardTest error above and fix the violating dependency or import.");

@@ -8,7 +8,6 @@ import com.autovoice.server.businesscatalog.speech.OnlineSpeechResult;
 import com.autovoice.server.businesscatalog.speech.OnlineSpeechStream;
 import com.autovoice.server.contracts.SessionContext;
 import com.autovoice.server.gateway.GatewayTurnCoordinator.SegmentWork;
-import com.autovoice.server.nlu.NluService;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.slf4j.Logger;
@@ -22,7 +21,7 @@ import java.util.function.BiConsumer;
 /** Executes admitted audio/text work. Admission and completion cleanup stay with the coordinator. */
 record GatewaySegmentProcessor(GatewayDownlink downlink, GatewayTextEndpoint textEndpoint,
                                GatewayStreamEndpoint streams, GatewayHandshakeHandler connections,
-                               BusinessDialogue businessDialogue, NluService nlu, GatewayTurnRetention retention,
+                               BusinessDialogue businessDialogue, TurnRecognizer nlu, GatewayTurnRetention retention,
                                BiConsumer<GatewayConnection, TurnRef> confirmFinalAsr) {
     private static final Logger LOG = LoggerFactory.getLogger(GatewayTurnCoordinator.class);
     private static final ObjectMapper MAPPER = new ObjectMapper();

@@ -90,7 +90,7 @@ class TelemetryV2GoldenAcceptanceTest {
         TelemetryProperties props = new TelemetryProperties(true, dbPath.toString(), audioDir.toString(), 7,
                 "", "", false, 1024L * 1024L * 1024L, "", true, false);
         AtomicLong testClock = new AtomicLong(from);
-        TelemetryV2QueryService queries = new TelemetryV2QueryService(props, new LiveTailBroker(),
+        TelemetryV2QueryService queries = new TelemetryV2QueryService(props,
                 new ObjectMapper(), Clock.fixed(Instant.ofEpochMilli(to), ZoneOffset.UTC));
 
         try (BatchIngestPipeline pipeline = new BatchIngestPipeline(props, testClock::get)) {

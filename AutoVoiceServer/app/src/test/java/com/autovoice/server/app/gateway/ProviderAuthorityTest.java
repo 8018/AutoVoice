@@ -20,6 +20,7 @@ import com.autovoice.server.speechqwenomni.TurnIndex;
 import com.autovoice.server.businesscatalog.TravelGuideProvider;
 import com.autovoice.server.contracts.*;
 import com.autovoice.server.nlu.NluService;
+import com.autovoice.server.gateway.TurnRecognizer;
 import com.autovoice.server.session.SessionRegistry;
 import com.autovoice.server.speechclassic.ClassicOnlineSpeechProvider;
 import com.autovoice.server.speechqwenomni.BusinessSpeechDelegate;
@@ -48,7 +49,7 @@ class ProviderAuthorityTest {
 
     private static VoiceGatewayHandler gateway(OnlineSpeechProvider provider, long timeout) {
         return new VoiceGatewayHandler(provider, (t,c) -> Reply.ofAudio("audio/wav", new byte[]{1}),
-                NluService.NONE, new SessionRegistry(), GatewayOptions.builder()
+                TurnRecognizer.NONE, new SessionRegistry(), GatewayOptions.builder()
                 .safetyTimeoutMs(timeout).turnTerminalEnabled(true).build());
     }
 
@@ -113,7 +114,10 @@ class ProviderAuthorityTest {
             var service = (TravelGuideProvider) ctor.newInstance(new OkHttpClient(),"","key","",server.url("/").toString());
             var field = cls.getDeclaredField("tasks");
             field.setAccessible(true);
-            var tasks = (Map<?,?>) field.get(service);
+            var registry = field.get(service);
+            var entries = registry.getClass().getDeclaredField("tasks");
+            entries.setAccessible(true);
+            var tasks = (Map<?,?>) entries.get(registry);
             var provider = new ClassicOnlineSpeechProvider((pcm,ctx) -> "plan", (t,ctx) ->
                     calls.incrementAndGet() == 1 ? pending : CompletableFuture.completedFuture(reply), service);
             try (var close = (AutoCloseable) service; var h = gateway(provider,8000)) {
@@ -261,7 +265,7 @@ class ProviderAuthorityTest {
         try (var hybrid = new HybridBusinessChatSpeechProvider((pcm,ctx) -> "打开空调",
                 BusinessSpeechDelegate.bind(classic, classic::completeBusinessText), classic);
              var h = new VoiceGatewayHandler(omni ? hybrid : classic,(t,c) -> Reply.ofAudio("audio/wav",new byte[]{1}),
-                     nlu,new SessionRegistry(),GatewayOptions.builder().safetyTimeoutMs(5000).build())) {
+                     nlu::validated,new SessionRegistry(),GatewayOptions.builder().safetyTimeoutMs(5000).build())) {
             var a = new Client(h,"");
             a.audio();
             a.waitFor("reply");

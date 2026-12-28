@@ -1,5 +1,6 @@
 package com.autovoice.app.ui
 
+import com.autovoice.app.theme.AutoVoiceColors
 import com.autovoice.business.climate.ClimateAction
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
@@ -40,9 +41,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
-import com.autovoice.app.DemoMode
-import com.autovoice.app.UiState
-import com.autovoice.app.VoiceUiPhase
+import com.autovoice.app.presentation.DemoMode
+import com.autovoice.app.presentation.UiState
+import com.autovoice.app.presentation.VoiceUiPhase
 import com.autovoice.app.health.ComponentHealthPanel
 import com.autovoice.business.navigation.SavedPlaceEdit
 import com.autovoice.business.navigation.SavedPlaceKind

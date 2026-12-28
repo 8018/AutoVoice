@@ -11,7 +11,7 @@ import com.autovoice.server.contracts.dialogue.Reply;
 import com.autovoice.server.contracts.telemetry.TelemetryRecorder;
 import com.autovoice.server.gateway.SegmentPipeline;
 import com.autovoice.server.speechclassic.ClassicOnlineSpeechProvider;
-import com.autovoice.server.nlu.NluService;
+import com.autovoice.server.gateway.TurnRecognizer;
 import okhttp3.OkHttpClient;
 import okhttp3.mockwebserver.*;
 
@@ -93,7 +93,7 @@ public class PoolIT {
                         return future;
                     }
                 };
-                NluService nlu = s -> CompletableFuture.completedFuture(Optional.of(new NluHit(s,
+                TurnRecognizer nlu = (turnId, s, turnContext) -> CompletableFuture.completedFuture(Optional.of(new NluHit(s,
                     Intent.of("1.0","climate","power_on",Map.of(),1.0,"rexuninlu",null))));
                 List<String> reasons = new CopyOnWriteArrayList<>();
                 DecisionSink sink = e -> reasons.add(e.reason());

@@ -88,6 +88,7 @@ internal class NavigationInputController(
 ) : NavigationInputSession(
     publish, dispatch, savedPlace, activeTrip, stopNavigation, mapCommand, stopExternal, exitDialogue,
     editSaved, editing, supportsEdit, now,
+    localPorts = { accepts -> com.autovoice.dm.dialog.localTaskPorts("navigation", accepts) },
     render = { it.panel() },
     decode = NavigationWireAdapter(savedPlace).let { adapter ->
         { turn, input -> turn.proposal?.let { adapter.decode(it, input) } }

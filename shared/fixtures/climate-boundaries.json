@@ -1,0 +1,150 @@
+[
+  {
+    "name": "empty",
+    "request": {
+      "text": ""
+    },
+    "response": {},
+    "skip": true
+  },
+  {
+    "name": "length96",
+    "request": {
+      "text": "打开空调。。。。。。。。。。。。。。。。。。。。。。。。。。。。。。。。。。。。。。。。。。。。。。。。。。。。。。。。。。。。。。。。。。。。。。。。。。。。。。。。。。。。。。。。。。。。"
+    },
+    "response": {
+      "confidence": 0.9,
+      "actions": [
+        {
+          "op": "power",
+          "value": "on"
+        }
+      ]
+    },
+    "length": 96
+  },
+  {
+    "name": "length97",
+    "request": {
+      "text": "打开空调。。。。。。。。。。。。。。。。。。。。。。。。。。。。。。。。。。。。。。。。。。。。。。。。。。。。。。。。。。。。。。。。。。。。。。。。。。。。。。。。。。。。。。。。。。。。。"
+    },
+    "response": {
+      "confidence": 0.9,
+      "actions": [
+        {
+          "op": "power",
+          "value": "on"
+        }
+      ]
+    },
+    "length": 97,
+    "skip": true
+  },
+  {
+    "name": "ordered-repeat",
+    "request": {
+      "text": "打开空调，关闭空调"
+    },
+    "response": {
+      "confidence": 0.9,
+      "actions": [
+        {
+          "op": "power",
+          "value": "on"
+        },
+        {
+          "op": "power",
+          "value": "off"
+        }
+      ]
+    }
+  },
+  {
+    "name": "wrong-unit",
+    "request": {
+      "text": "风量3度"
+    },
+    "response": {},
+    "invalidResponse": {
+      "confidence": 0.9,
+      "actions": [
+        {
+          "op": "fan",
+          "value": 3,
+          "unit": "celsius"
+        }
+      ]
+    }
+  },
+  {
+    "name": "too-hot",
+    "request": {
+      "text": "空调33度"
+    },
+    "response": {},
+    "invalidResponse": {
+      "confidence": 0.9,
+      "actions": [
+        {
+          "op": "temperature",
+          "value": 33
+        }
+      ]
+    }
+  },
+  {
+    "name": "empty-object",
+    "request": {
+      "text": "讲个故事"
+    },
+    "response": {}
+  },
+  {
+    "name": "bad-json",
+    "request": {
+      "text": "打开空调"
+    },
+    "response": {
+      "confidence": 0.9,
+      "actions": [
+        {
+          "op": "power",
+          "value": "on"
+        }
+      ]
+    },
+    "malformedResponse": "{"
+  },
+  {
+    "name": "trailing-json",
+    "request": {
+      "text": "打开空调"
+    },
+    "response": {
+      "confidence": 0.9,
+      "actions": [
+        {
+          "op": "power",
+          "value": "on"
+        }
+      ]
+    },
+    "malformedResponse": "{}{}"
+  },
+  {
+    "name": "duplicate-key",
+    "request": {
+      "text": "打开空调"
+    },
+    "response": {
+      "confidence": 0.9,
+      "actions": [
+        {
+          "op": "power",
+          "value": "on"
+        }
+      ]
+    },
+    "malformedResponse": "{\"confidence\":0.9,\"actions\":[{\"op\":\"power\",\"op\":\"power\",\"value\":\"on\"}]}"
+  }
+]

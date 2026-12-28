@@ -1,5 +1,6 @@
 package com.autovoice.server.app;
 
+import com.autovoice.server.contracts.cost.CostLedger;
 import com.autovoice.server.contracts.cost.DeviceIdentity;
 
 import com.autovoice.server.app.AppConfig.AutovoiceProperties.Gateway;
@@ -31,19 +32,27 @@ class InviteStartupTest {
         var owner = new java.util.concurrent.atomic.AtomicReference<DeviceIdentity>();
         configured.run(c -> {
             var store = c.getBean(InviteStore.class);
-            owner.set(store.activate(store.create("test").code(), "install", "key", ""));
-            assertTrue(store.charge(owner.get(), 210118, 100));
-            assertFalse(store.charge(owner.get(), 0, 1));
+            var devices = c.getBean(DeviceAccess.class);
+            var ledger = c.getBean(CostLedger.class);
+            assertSame(store, devices);
+            assertSame(store, ledger);
+            owner.set(devices.activate(store.create("test").code(), "install", "key", ""));
+            assertTrue(ledger.charge(owner.get(), 210118, 100));
+            assertFalse(ledger.charge(owner.get(), 0, 1));
         });
         configured.withPropertyValues("autovoice.invite.developer-member=" + owner.get().memberId(),
                 "autovoice.invite.disable-site-model-limit=true").run(c -> {
             var store = c.getBean(InviteStore.class);
-            assertTrue(store.charge(owner.get(), 900000, 301));
-            var other = store.activate(store.create("test").code(), "other", "other-key", "");
-            assertTrue(store.charge(other, 900000, 100));
-            assertFalse(store.charge(other, 1, 0));
-            assertFalse(store.charge(other, 0, 1));
-            assertFalse(store.charge(owner.get(), 3600000, 0));
+            var devices = c.getBean(DeviceAccess.class);
+            var ledger = c.getBean(CostLedger.class);
+            assertSame(store, devices);
+            assertSame(store, ledger);
+            assertTrue(ledger.charge(owner.get(), 900000, 301));
+            var other = devices.activate(store.create("test").code(), "other", "other-key", "");
+            assertTrue(ledger.charge(other, 900000, 100));
+            assertFalse(ledger.charge(other, 1, 0));
+            assertFalse(ledger.charge(other, 0, 1));
+            assertFalse(ledger.charge(owner.get(), 3600000, 0));
         });
     }
 

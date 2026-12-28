@@ -12,13 +12,16 @@ export const SOURCES = Object.freeze({
   operationId: "AutoVoice/business/api/src/main/kotlin/com/autovoice/business/api/OperationId.kt",
   localCommandRules:
     "AutoVoice/engine/local-command-rules/src/main/kotlin/com/autovoice/localcommandrules/LocalCommandRules.kt",
+  deviceCommands: "AutoVoice/voice-core/src/main/kotlin/com/autovoice/voicecore/DeviceCommand.kt",
   devicePriority: "AutoVoice/voice-core/src/main/kotlin/com/autovoice/voicecore/Messages.kt",
+  deviceActionCatalog:
+    "AutoVoiceServer/contracts-skill/src/main/java/com/autovoice/server/contracts/skill/DeviceActionCatalog.java",
   vehicleAgentTools:
     "AutoVoiceServer/business-catalog/src/main/java/com/autovoice/server/businesscatalog/VehicleAgentTools.java",
   speakTexts:
     "AutoVoiceServer/business-catalog/src/main/java/com/autovoice/server/businesscatalog/SpeakTexts.java",
   cloudPriority:
-    "AutoVoiceServer/arbitration/src/main/java/com/autovoice/server/arbitration/RaceArbiter.java",
+    "AutoVoiceServer/arbitration/src/main/java/com/autovoice/server/arbitration/CandidateRules.java",
   cloudAirConGate:
     "AutoVoiceServer/gateway/src/main/java/com/autovoice/server/gateway/SegmentPipeline.java",
 });
@@ -174,14 +177,8 @@ function kotlinBooleanExpression(source, name) {
 
 export function parseDevicePriority(source) {
   const code = source.replace(/\/\*[\s\S]*?\*\/|\/\/[^\n]*/g, " ");
-  // These public helpers are still used outside the generated arbitration predicate.
-  for (const [name, expected] of [
-    ["isWindowPower", 'domain == "window" && (intent == "power_on" || intent == "power_off")'],
-    ["isDialogueExit", 'domain == "conversation" && intent == "exit_dialogue"'],
-    ["isNavigationStop", 'domain == "navigation" && intent == "stop_navigation"'],
-  ]) {
-    if (kotlinBooleanExpression(code, name) !== expected) throw new Error(`unexpected predicate in ${name}`);
-  }
+  const legacy = code.match(/\bfun\s+(isWindowPower|isNavigationStop|isDialogueExit)\b/);
+  if (legacy) throw new Error("obsolete Intent predicate " + legacy[1]);
   const expression = kotlinBooleanExpression(code, "isImmediateLocalCommand");
   if (expression === "false") return [];
   return sorted(expression.split(" || ").map(term => {
@@ -191,11 +188,11 @@ export function parseDevicePriority(source) {
   }));
 }
 
-/** RaceArbiter.isPriorityNluCommand(Intent) -> cloud NLU priority operation ids. */
+/** CandidateRules.isPriorityNluCommand(Intent) -> cloud NLU priority operation ids. */
 export function parseCloudPriority(source) {
   const signature = /(?:private|public|protected)?\s*static\s+boolean\s+isPriorityNluCommand\s*\(\s*Intent\s+intent\s*\)\s*\{/g;
   const match = signature.exec(source);
-  if (!match) throw new Error("cannot locate RaceArbiter.isPriorityNluCommand(Intent)");
+  if (!match) throw new Error("cannot locate CandidateRules.isPriorityNluCommand(Intent)");
   let body = braceBlock(source, match.index + match[0].length - 1, "isPriorityNluCommand");
   body = body.replace(/^ *\/\/ (?:BEGIN|END) generated operations\r?$/gm, "");
   const operations = new Set();
@@ -224,7 +221,7 @@ export function parseCloudPriority(source) {
     /if\s*\(\s*!"([^"]+)"\.equals\(intent\.domain\(\)\)\s*\)\s*return\s+false\s*;\s*return\s+([^;]+);/,
   );
   if (!domainDefault) {
-    throw new Error("cannot locate RaceArbiter priority domain-default branch");
+    throw new Error("cannot locate CandidateRules priority domain-default branch");
   }
   const [, domain, intentExpression] = domainDefault;
   const intents = [...intentExpression.matchAll(/"([^"]+)"\.equals\(intent\.intent\(\)\)/g)].map(
@@ -392,6 +389,18 @@ export function validateCatalog(catalog, issues) {
   if (!Array.isArray(catalog.operations) || catalog.operations.length === 0) {
     throw new Error("operations.json operations must be a non-empty array");
   }
+  const tool = catalog.deviceTool;
+  const schema = tool?.parameters;
+  if (tool?.name !== "car_control" || tool.executionTraits !== "APPROVED_COMMIT" ||
+      typeof tool.description !== "string" || !tool.description.trim() || schema?.type !== "object" ||
+      !["domain", "action"].every(key => {
+        const field = schema.properties?.[key];
+        return field?.type === "string" && Array.isArray(field.enum) && field.enum.length &&
+          field.enum.every(value => typeof value === "string" && /^[a-z][a-z0-9_]*$/.test(value));
+      }) ||
+      JSON.stringify(schema.required) !== '["domain","action"]') {
+    issues.push("invalid device tool metadata");
+  }
   const requiredStrings = [
     "operationId",
     "domain",
@@ -431,6 +440,16 @@ export function validateCatalog(catalog, issues) {
     }
     if (typeof entry.businessOperation !== "boolean") {
       issues.push(`${id}: businessOperation must be boolean`);
+    }
+    if (id === "navigation.stop_navigation") {
+      const phrases = entry.localPhrases;
+      if (!entry.localRule || !Array.isArray(phrases) || !phrases.length ||
+          phrases.some(p => typeof p !== "string" || !/^\p{Script=Han}+$/u.test(p)) ||
+          new Set(phrases).size !== phrases.length) {
+        issues.push(`${id}: invalid localPhrases`);
+      }
+    } else if (Object.hasOwn(entry, "localPhrases")) {
+      issues.push(`${id}: unexpected localPhrases`);
     }
     if (typeof entry.localRule !== "boolean") {
       issues.push(`${id}: localRule must be boolean`);
@@ -522,6 +541,24 @@ export function verifyOperationsConsistency(rootDir = DEFAULT_ROOT) {
       expectedLocalRules,
     );
   });
+  check("DeviceCommand.kt", () => {
+    const source = readSource(root, "deviceCommands").replace(/\/\*[\s\S]*?\*\/|\/\/[^\n]*/g, " ");
+    const matcher = source.match(/\bfun\s+matches\(input: Intent\): Boolean =\s*([^}]+)\}/);
+    if (matcher?.[1].trim() !== "input.domain == domain && input.intent == action") {
+      throw new Error("unexpected DeviceCommand.matches predicate");
+    }
+    const pairs = [...source.matchAll(/^\s*([A-Z0-9_]+)\("(\w+)", "(\w+)"\)[,;]\s*$/gm)];
+    const ids = pairs.map(([, name, domain, intent]) => {
+      if (name !== (domain + "_" + intent).toUpperCase()) throw new Error("incorrect command " + name);
+      return domain + "." + intent;
+    });
+    reportSetDiff(issues, "DeviceCommand vs localRule", ids, expectedLocalRules);
+    const phrases = source.match(/^\s*val STOP_NAVIGATION_COMMANDS = setOf\((.*)\)\s*$/m);
+    const expected = entries.find(e => e.operationId === "navigation.stop_navigation")?.localPhrases;
+    if (!phrases || JSON.stringify(JSON.parse("[" + phrases[1] + "]")) !== JSON.stringify(expected)) {
+      throw new Error("STOP_NAVIGATION_COMMANDS differs from localPhrases");
+    }
+  });
   check("Messages.kt device priority", () => {
     reportSetDiff(
       issues,
@@ -530,10 +567,10 @@ export function verifyOperationsConsistency(rootDir = DEFAULT_ROOT) {
       expectedDevicePriority,
     );
   });
-  check("RaceArbiter.java cloud priority", () => {
+  check("CandidateRules.java cloud priority", () => {
     reportSetDiff(
       issues,
-      "RaceArbiter.isPriorityNluCommand vs catalog cloud priority classes",
+      "CandidateRules.isPriorityNluCommand vs catalog cloud priority classes",
       parseCloudPriority(readSource(root, "cloudPriority")),
       expectedCloudPriority,
     );
@@ -546,6 +583,21 @@ export function verifyOperationsConsistency(rootDir = DEFAULT_ROOT) {
       expectedAirConGate,
     );
   });
+  for (const key of ["vehicleAgentTools", "deviceActionCatalog"]) {
+    check(key + " device tool metadata", () => {
+      const source = readSource(root, key);
+      const name = source.match(/String CAR_CONTROL = "([^"]+)";/)?.[1];
+      const description = source.match(/String CAR_DESCRIPTION = "((?:\\.|[^"\\])*)";/)?.[1];
+      const traits = source.match(/CAR_TRAITS = ToolExecutionTraits\.(\w+);/)?.[1];
+      const schema = source.match(/String CAR_SCHEMA = """([\s\S]*?)"""/)?.[1];
+      const expected = catalog.deviceTool;
+      if (!source.includes("new FunctionTool(CAR_CONTROL, CAR_DESCRIPTION, CAR_SCHEMA, CAR_TRAITS)") ||
+          name !== expected.name || javaStringLiteral(description) !== expected.description || traits !== expected.executionTraits ||
+          JSON.stringify(JSON.parse(schema)) !== JSON.stringify(expected.parameters)) {
+        throw new Error("device tool metadata differs from operations.json");
+      }
+    });
+  }
   check("VehicleAgentTools.java", () => {
     const tools = parseVehicleAgentTools(readSource(root, "vehicleAgentTools"));
     reportSetDiff(

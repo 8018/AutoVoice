@@ -1,6 +1,13 @@
 package com.autovoice.common.telemetry
 
 import com.autovoice.common.invite.UploadHeaders
+import com.autovoice.common.GatewayConnectionOwner
+import com.autovoice.common.api.SpeechAsrListener
+import com.autovoice.voicecore.CloudConfig
+import com.autovoice.voicecore.TextReply
+import okhttp3.WebSocket
+import okhttp3.WebSocketListener
+import org.json.JSONObject
 import java.util.Collections
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
@@ -23,6 +30,81 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 
 class TelemetryUploadDispatcherTest {
+    @Test fun blockedDiagnosticUploadAllowsPcmCompletionAndDownlinkAcrossLeases() = runBlocking {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        val started = CompletableDeferred<Unit>()
+        val resume = CompletableDeferred<Unit>()
+        val dispatcher = TelemetryUploadDispatcher(scope, object : TelemetryTransport {
+            override suspend fun postRound(round: TelemetryRoundPayload) = 200
+            override suspend fun postEvents(batch: TelemetryEventBatch) = 200
+            override suspend fun postAudio(utteranceId: String, deviceId: String?, pcm: ByteArray): Int {
+                started.complete(Unit)
+                resume.await()
+                return 200
+            }
+        })
+        val server = MockWebServer()
+        val received = CompletableDeferred<ByteArray>()
+        server.enqueue(MockResponse().withWebSocketUpgrade(object : WebSocketListener() {
+            private var id = ""
+            override fun onClosing(webSocket: WebSocket, code: Int, reason: String) {
+                webSocket.close(code, reason)
+            }
+            override fun onMessage(webSocket: WebSocket, bytes: okio.ByteString) {
+                received.complete(bytes.toByteArray())
+            }
+            override fun onMessage(webSocket: WebSocket, text: String) {
+                val frame = JSONObject(text)
+                when (frame.getString("type")) {
+                    "hello" -> webSocket.send("""{"type":"ready","payload":{"sessionId":"s"}}""")
+                    "audio_start" -> id = frame.getJSONObject("payload").getString("segmentId")
+                    "audio_end" -> {
+                        webSocket.send("""{"type":"asr_partial","payload":{"segmentId":"$id","text":"hello"}}""")
+                        webSocket.send("""{"type":"reply","payload":{"segmentId":"$id","kind":"text","text":"ok"}}""")
+                    }
+                }
+            }
+        }))
+        server.start()
+        val owner = GatewayConnectionOwner(CloudConfig(enabled = true, gatewayUrl = "ws://localhost:${server.port}/", waitMs = 10), scope)
+        val transcripts = Collections.synchronizedList(mutableListOf<String>())
+        fun listener(name: String) = object : SpeechAsrListener {
+            override fun onTurnEstablished(turnId: String) {}
+            override fun onTranscript(text: String, isFinal: Boolean, turnId: String) {
+                transcripts.add("$name:$turnId:$text")
+            }
+        }
+        try {
+            withTimeout(5000) {
+                assertTrue(dispatcher.postAudio("diagnostic", "device", byteArrayOf(9)))
+                started.await()
+                val factory = owner.recognitionLeases {}
+                factory.acquire().use {
+                    it.ensureReady()
+                    it.communication.subscribeAsr(listener("old"))
+                }
+                factory.acquire().use {
+                    it.communication.subscribeAsr(listener("current"))
+                    it.upload.beginStreamingTurn("turn")
+                    it.upload.appendStreamingAudio(byteArrayOf(1, 2))
+                    it.upload.finishStreamingTurn("turn") { true }
+                    val reply = it.communication.requestAudio(byteArrayOf(), "turn")
+                    assertEquals("ok", (reply as TextReply).text)
+                    assertEquals(listOf<Byte>(1, 2), received.await().toList())
+                    assertEquals(listOf("current:turn:hello"), transcripts.toList())
+                    assertFalse(resume.isCompleted)
+                    assertEquals(1, server.requestCount)
+                }
+            }
+        } finally {
+            resume.complete(Unit)
+            dispatcher.close()
+            owner.close()
+            scope.cancel()
+            server.shutdown()
+        }
+    }
+
     @Test
     fun `JSON queue is bounded, ordered, and drains after close`() = runBlocking {
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)

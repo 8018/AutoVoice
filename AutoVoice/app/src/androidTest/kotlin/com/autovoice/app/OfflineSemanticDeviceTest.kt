@@ -5,6 +5,7 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.autovoice.common.GatewayConnectionOwner
 import com.autovoice.common.telemetry.TelemetryClient
+import com.autovoice.common.telemetry.engineTelemetry
 import com.autovoice.voicecore.health.ChannelComponentReporting
 import com.autovoice.voicecore.health.ComponentStatusRegistry
 import com.autovoice.voicecore.health.Lifecycle
@@ -51,7 +52,7 @@ class OfflineSemanticDeviceTest {
         val owner = GatewayConnectionOwner(cfg.cloud, scope)
         val telemetry = TelemetryClient(source = "device-test", okHttp = OkHttpClient(), baseUrl = "",
             deviceId = null, scope = scope, enabled = false)
-        val voice = VoiceEngineFactory.create(target, EnginePlatformPorts(owner, telemetry, reporting))
+        val voice = VoiceEngineFactory.create(target, EnginePlatformPorts(owner.recognitionLeases(telemetry::onSessionId), telemetry.engineTelemetry(), reporting))
         val engine = voice.engine
         val state = MutableStateFlow<EngineInitSnapshot?>(null)
         val recognition = CopyOnWriteArrayList<EngineEvent<RecognitionEvent>>()

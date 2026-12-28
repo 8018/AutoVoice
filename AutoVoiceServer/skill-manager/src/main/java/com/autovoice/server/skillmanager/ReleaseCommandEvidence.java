@@ -5,7 +5,7 @@ import com.autovoice.server.contracts.skill.RuntimeManifest;
 import java.util.*;
 
 /** An ACK and a membership snapshot cannot substitute for the original publication command. */
-record ReleaseCommandEvidence(SkillPlatformStore store, PlatformManifests manifests) {
+record ReleaseCommandEvidence(ReleaseReadView store) {
     private static final Set<String> COMMANDS = Set.of("confirmed", "build_confirmed", "recovery_requested");
 
     boolean valid(ReleaseView row, RuntimeManifest manifest) {
@@ -54,8 +54,8 @@ record ReleaseCommandEvidence(SkillPlatformStore store, PlatformManifests manife
                     && base.buildSha().equals(data.path("oldBuild").textValue())
                     && build.equals(data.path("newBuild").textValue())
                     && manifest.equals(ReleaseBuildEvidence.onBuild(base, build,
-                            manifests.publishedPrompt(base, "business").effective(),
-                            manifests.publishedPrompt(base, "chat").effective()).withRelease(row.seq(), row.releaseId()));
+                            store.publishedPrompt(base, "business").effective(),
+                            store.publishedPrompt(base, "chat").effective()).withRelease(row.seq(), row.releaseId()));
         }
         if (!"confirmed".equals(command.type()) || !row.candidateHash().matches("[0-9a-f]{64}")
                 || !row.candidateHash().equals(data.path("candidateHash").textValue())

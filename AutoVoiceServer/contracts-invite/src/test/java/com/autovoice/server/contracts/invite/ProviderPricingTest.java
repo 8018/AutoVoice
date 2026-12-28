@@ -21,4 +21,12 @@ class ProviderPricingTest {
         assertEquals(36160L, charges.getFirst().nanos());
         assertEquals(44000L, charges.getLast().nanos());
     }
+
+    @Test void codePointsAndRoundingAreStable() {
+        assertEquals(100_000L, ProviderPricing.speech("😀").nanos());
+        assertEquals(0, ProviderPricing.speech(null).chars());
+        assertEquals(300_000L, ProviderPricing.speech("A😀温").nanos());
+        assertEquals(2_058_000L, ProviderPricing.deepSeek(1, 1).ceilingNanos());
+        assertThrows(IllegalArgumentException.class, () -> ProviderPricing.deepSeek(262145, 1));
+    }
 }

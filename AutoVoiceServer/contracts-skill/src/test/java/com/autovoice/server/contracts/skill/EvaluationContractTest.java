@@ -9,6 +9,27 @@ import org.junit.jupiter.api.Test;
 import static org.junit.jupiter.api.Assertions.*;
 
 class EvaluationContractTest {
+
+    @Test void builtInVehicleHasOnlyTheApprovedWindowBinding() {
+        var source = DeviceActionCatalog.vehicleSource();
+        assertEquals("builtin-vehicle", source.id());
+        assertEquals(1, source.revision());
+        assertEquals("device_action", source.kind());
+        var tool = DeviceActionCatalog.find(source.id(), "car_control").orElseThrow();
+        assertEquals(List.of(tool), source.tools());
+        assertEquals("控制车窗", tool.description());
+        assertEquals(com.autovoice.server.contracts.tools.ToolExecutionTraits.APPROVED_COMMIT, tool.executionTraits());
+        assertEquals("""
+                {"type":"object","properties":{"domain":{"type":"string","enum":["window"]},"action":{"type":"string","enum":["power_on","power_off"]}},"required":["domain","action"]}
+                """.strip(), tool.parametersJson());
+        assertTrue(DeviceActionCatalog.matches(source.id(), tool));
+        assertTrue(DeviceActionCatalog.allowsVehicleBinding("car_control", tool.name(), 1));
+        assertFalse(DeviceActionCatalog.allowsVehicleBinding("car_control", tool.name(), 2));
+        assertFalse(DeviceActionCatalog.allowsVehicleBinding("other", tool.name(), 1));
+        assertFalse(DeviceActionCatalog.allowsVehicleBinding("car_control", "exit_dialogue", 1));
+        assertTrue(DeviceActionCatalog.find("other", tool.name()).isEmpty());
+    }
+
     @Test void resultOwnsAllCollectionsAndEventPayloads() {
         var hashes = new ArrayList<>(List.of("a"));
         var data = new ArrayList<>(List.of("b"));

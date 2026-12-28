@@ -11,6 +11,25 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 
 class ActionExecutionGatewayTest {
+    @Test
+    fun thrownActionStaysClaimedUntilThe65thRecord() {
+        val gateway = ActionExecutionGateway()
+        var attempts = 0
+        assertEquals(ActionExecutionGateway.Result.FAILED, gateway.execute("first") {
+            attempts++
+            error("device failure")
+        })
+        repeat(63) { index ->
+            assertEquals(ActionExecutionGateway.Result.APPLIED, gateway.execute("turn-$index") { true })
+        }
+        assertTrue(gateway.hasClaimed("first"))
+        assertEquals(ActionExecutionGateway.Result.DUPLICATE, gateway.execute("first") { attempts++; true })
+        assertEquals(1, attempts)
+        assertEquals(ActionExecutionGateway.Result.APPLIED, gateway.execute("turn-65") { true })
+        assertFalse(gateway.hasClaimed("first"))
+        assertTrue(gateway.hasClaimed("turn-0"))
+    }
+
 
     @Test
     fun blankTurnCannotExecute() {

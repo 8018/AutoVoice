@@ -37,6 +37,7 @@ class GatewayBusinessSpeechChannel(
     private val location: () -> SpeechPosition?,
     private val onTransportFailure: (Throwable, Boolean) -> Unit,
     private val clearReplyText: (String) -> Unit,
+    private val lease: GatewayConnectionOwner.Lease? = null,
 ) : SpeechUpload {
     private data class LiveUpload(
         val utteranceId: String,
@@ -74,7 +75,7 @@ class GatewayBusinessSpeechChannel(
             if (utteranceId in uploads || !inputAllowed()) return
             early.remove(utteranceId)
             upload = LiveUpload(utteranceId, position, snapshot,
-                bridge.waits.open(UUID.randomUUID().toString(), utteranceId, capture = true),
+                bridge.waits.open(UUID.randomUUID().toString(), utteranceId, capture = true, lease = lease),
                 inputAllowed = inputAllowed)
             val unfinished = liveUpload?.takeUnless { it.sealedSubmission.get() != null }
             unfinished?.let { uploads.remove(it.utteranceId) }
@@ -228,7 +229,7 @@ class GatewayBusinessSpeechChannel(
                 return upload.wait.deferred.await()
             }
             clearReplyText(utteranceId)
-            val wait = bridge.waits.open(UUID.randomUUID().toString(), utteranceId, owner = owner)
+            val wait = bridge.waits.open(UUID.randomUUID().toString(), utteranceId, owner = owner, lease = lease)
             current = wait
             return wait.execute {
                 val proposal = protocol.capture(utteranceId)

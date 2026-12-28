@@ -56,14 +56,7 @@ fun GatewayConnectionOwner.openContentStreamPort(): ContentStreamGatewayPort {
             send { lease.protocol.travelStart(segmentId, turnId, epoch) }
         override fun cancelTurn(segmentId: String, reason: String, epoch: Long) =
             send { lease.protocol.cancelTurn(segmentId, reason, epoch) }
-        override fun observeLost(onLost: () -> Unit) {
-            lease.admit()
-            lease.observe(object : GatewayConnectionOwner.Listener {
-                override fun onLost() {
-                    if (lease.active.get()) onLost()
-                }
-            })
-        }
+        override fun observeLost(onLost: () -> Unit) = lease.observeLost(onLost)
         override fun close() {
             lease.close()
         }

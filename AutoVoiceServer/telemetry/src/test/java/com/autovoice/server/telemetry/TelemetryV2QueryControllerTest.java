@@ -54,7 +54,7 @@ class TelemetryV2QueryControllerTest {
         db = tmp.resolve("telemetry.db").toString();
         props = props(true);
         broker = new LiveTailBroker();
-        service = new TelemetryV2QueryService(props, broker, new ObjectMapper(),
+        service = new TelemetryV2QueryService(props, new ObjectMapper(),
                 Clock.fixed(Instant.ofEpochMilli(1234L), ZoneOffset.UTC));
         mvc = MockMvcBuilders.standaloneSetup(new TelemetryV2QueryController(service, broker, props)).build();
         try (Connection c = DriverManager.getConnection("jdbc:sqlite:" + db);
@@ -260,7 +260,7 @@ class TelemetryV2QueryControllerTest {
         TelemetryProperties noTranscripts = props(false);
         LiveTailBroker otherBroker = new LiveTailBroker();
         try {
-            TelemetryV2QueryService otherService = new TelemetryV2QueryService(noTranscripts, otherBroker,
+            TelemetryV2QueryService otherService = new TelemetryV2QueryService(noTranscripts,
                     new ObjectMapper(), Clock.systemUTC());
             MockMvc otherMvc = MockMvcBuilders.standaloneSetup(
                     new TelemetryV2QueryController(otherService, otherBroker, noTranscripts)).build();
@@ -303,7 +303,7 @@ class TelemetryV2QueryControllerTest {
                 tmp.resolve("audio-absent").toString(), 7, "", "", false, 1L << 30, "", true, true);
         LiveTailBroker absentBroker = new LiveTailBroker();
         try {
-            TelemetryV2QueryService absentService = new TelemetryV2QueryService(absentDb, absentBroker);
+            TelemetryV2QueryService absentService = new TelemetryV2QueryService(absentDb);
             MockMvc absentMvc = MockMvcBuilders.standaloneSetup(
                     new TelemetryV2QueryController(absentService, absentBroker, absentDb)).build();
             absentMvc.perform(get(BASE + "/overview?from=0&to=1000"))
@@ -342,12 +342,14 @@ class TelemetryV2QueryControllerTest {
                         .accept(MediaType.TEXT_EVENT_STREAM)
                         .requestAttr(ROLE, "viewer"))
                 .andExpect(status().isOk())
-                .andExpect(header().string("Content-Type", containsString("text/event-stream")))
                 .andExpect(request().asyncStarted())
                 .andReturn();
         assertEquals(1, broker.subscriberCount());
+        org.awaitility.Awaitility.await().until(() ->
+                result.getResponse().getContentAsString().contains("\"turnId\":\"t1\""));
+        // MockMvc commits SSE headers with the first asynchronous write.
+        header().string("Content-Type", containsString("text/event-stream")).match(result);
         String content = result.getResponse().getContentAsString();
-        // MockMvc captures what the emitter wrote during registration: the filtered snapshot.
         assertTrue(content.contains("event:turn"), "SSE response should start with a turn snapshot: " + content);
         assertTrue(content.contains("\"turnId\":\"t1\""), content);
         assertTrue(content.contains("\"asrCloud\":\"[redacted]\""), content);
@@ -365,7 +367,7 @@ class TelemetryV2QueryControllerTest {
         // Admin with transcript capture enabled sees raw transcripts in the snapshot.
         broker.close();
         broker = new LiveTailBroker();
-        TelemetryV2QueryService adminService = new TelemetryV2QueryService(props, broker,
+        TelemetryV2QueryService adminService = new TelemetryV2QueryService(props,
                 new ObjectMapper(), Clock.systemUTC());
         MockMvc adminMvc = MockMvcBuilders.standaloneSetup(
                 new TelemetryV2QueryController(adminService, broker, props)).build();
@@ -374,6 +376,8 @@ class TelemetryV2QueryControllerTest {
                 .andExpect(status().isOk())
                 .andExpect(request().asyncStarted())
                 .andReturn();
+        org.awaitility.Awaitility.await().until(() ->
+                adminResult.getResponse().getContentAsString().contains("raw cloud secret"));
         String adminContent = adminResult.getResponse().getContentAsString();
         assertTrue(adminContent.contains("raw cloud secret"), adminContent);
     }

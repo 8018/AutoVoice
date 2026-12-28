@@ -3,7 +3,7 @@ package com.autovoice.business.navigation
 import com.autovoice.business.api.CommitResult
 import com.autovoice.business.api.DialogueTask
 import com.autovoice.business.api.InputExpectation
-import com.autovoice.business.api.TaskCoordinator
+import com.autovoice.business.api.BoundTaskPort
 import com.autovoice.business.api.TaskEnd
 import com.autovoice.business.api.TaskEndReason
 import com.autovoice.business.api.TaskKey
@@ -45,20 +45,16 @@ data class NavigationOperation(
     val plan: RoutePlan?,
     val pathId: String?,
     val replacing: String?,
+    val sessionEpoch: Long = 0,
 )
 
-/**
- * One navigation policy instance per connection generation. It consumes the shared coordinator
- * owned by the DM instance when provided; the local fallback keeps domain unit tests independent.
- */
+/** Navigation receives only the revocable view owned by this connection generation. */
 class NavigationTaskUseCase(
     private val sessionEpoch: Long,
     onChanged: (DialogueTask<TripState>?, TaskEnd?) -> Unit = { _, _ -> },
     private val dispatch: (NavigationOperation) -> Unit,
-    sharedTasks: TaskCoordinator<Any>? = null,
-    private val currentSessionId: () -> String = { "navigation-session-$sessionEpoch" },
+    private val tasks: BoundTaskPort<Any>,
 ) : AutoCloseable {
-    private val tasks = sharedTasks ?: TaskCoordinator<Any>()
     private var announced = false
     @Volatile private var currentProjection: DialogueTask<TripState>? = null
 
@@ -93,6 +89,7 @@ class NavigationTaskUseCase(
 
     override fun close() {
         registration.close()
+        tasks.close()
     }
 
     fun capture(turnId: String, sessionEpoch: Long, presented: PresentedChoices? = null): InputSnapshot =
@@ -132,10 +129,10 @@ class NavigationTaskUseCase(
         if (recordId != input.turnId) return Admission.REJECTED
         val shown = input.presented
         if (shown != null && shown.identity != input.stamp.key) return Admission.STALE
-        return tasks.commit(input.stamp, currentSessionId(), "navigation", recordId) { anyTask ->
+        return tasks.commit(input.stamp, recordId) { anyTask ->
             val replace = event is TripEvent.Offer || event is TripEvent.SavedShortcut
             val active = anyTask?.asNavigation()
-            if (anyTask != null && active == null && !replace) return@commit null
+            if (anyTask != null && active == null) return@commit null
             if (anyTask == null && !replace && event != TripEvent.Cancel) return@commit null
             val admitted = when (event) {
                 is TripEvent.Choose -> {
@@ -155,11 +152,12 @@ class NavigationTaskUseCase(
     }
 
     fun complete(operation: NavigationOperation, result: TripEvent): Admission {
+        if (operation.sessionEpoch != sessionEpoch) return Admission.STALE
         val identity = operation.identity
         val id = operation.effect.operationId
         val stamp = tasks.stamp(id)
         if (stamp.key != identity) return Admission.STALE
-        return tasks.commit(stamp, identity.sessionId, "navigation", id) { anyTask ->
+        return tasks.commit(stamp, id) { anyTask ->
             val active = anyTask?.asNavigation() ?: return@commit null
             val state = active.context
             if (!state.matches(operation)) return@commit null
@@ -177,7 +175,7 @@ class NavigationTaskUseCase(
     /** A retained id alone cannot change the effect type or its trip snapshot. */
     fun owns(operation: NavigationOperation): Boolean {
         val task = current ?: return false
-        return task.key == operation.identity && task.context.matches(operation)
+        return operation.sessionEpoch == sessionEpoch && task.key == operation.identity && task.context.matches(operation)
     }
 
     private fun TripState.matches(operation: NavigationOperation) =
@@ -192,6 +190,7 @@ class NavigationTaskUseCase(
 
     /** After dispatch the physical map session owns late facts, never this input slot. */
     fun dispatched(operation: NavigationOperation): Boolean {
+        if (operation.sessionEpoch != sessionEpoch) return false
         val state = current?.context ?: return false
         if (operation.effect !is TripEffect.Start || state.step != Step.STARTING || !state.matches(operation)) return false
         return tasks.finish(operation.identity, TaskEndReason.COMPLETED)
@@ -216,7 +215,7 @@ class NavigationTaskUseCase(
         return TaskUpdate(next, expectation, replace, end) { task ->
             for (effect in transition.effects) {
                 if (current?.key == task.key) {
-                    dispatch(NavigationOperation(task.key, next.trip, effect, next.plan, next.pathId, next.replacing))
+                    dispatch(NavigationOperation(task.key, next.trip, effect, next.plan, next.pathId, next.replacing, sessionEpoch))
                 }
             }
         }

@@ -7,7 +7,8 @@ import com.autovoice.business.*
 import com.autovoice.business.climate.ClimateContextSummary
 import com.autovoice.common.GatewayConnectionOwner
 import com.autovoice.common.telemetry.TelemetryClient
-import com.autovoice.common.telemetry.TelemetryStages
+import com.autovoice.common.telemetry.engineTelemetry
+import com.autovoice.common.api.TelemetryStages
 import com.autovoice.tts.*
 import com.autovoice.tts.android.PlaybackDriverPorts
 import com.autovoice.tts.android.createPlaybackDriver
@@ -51,7 +52,7 @@ internal class AppVoiceAssembly(private val context: Context) : VoiceSessionFact
         private val navigationInput = request.navigationInput
         private val contexts = ContextCoordinator(listOf(
             BusinessContextProvider(navigationInput::capturedSummary),
-            ClimateContextSummary.provider(vehicle),
+            ClimateContextSummary.provider { vehicle.climateState },
         ))
         private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
         private val cleanup = ArrayDeque<suspend () -> Unit>()
@@ -135,7 +136,7 @@ internal class AppVoiceAssembly(private val context: Context) : VoiceSessionFact
 
         private fun createEngine(gateway: Gateway): EngineBindings {
             val voice = VoiceEngineFactory.create(context, EnginePlatformPorts(
-                gateway.owner, gateway.telemetry, reporting, callbacks.sink, BuildConfig.DEBUG,
+                gateway.owner.recognitionLeases(gateway.telemetry::onSessionId), gateway.telemetry.engineTelemetry(), reporting, callbacks.sink, BuildConfig.DEBUG,
                 onRenderSink = wiring::bindRenderSink,
                 onReset = { wiring.dispatch { callbacks.onReset() } },
                 onFollowUpUnavailable = { window -> wiring.dispatch { callbacks.onFollowUpUnavailable(window) } },
@@ -287,10 +288,9 @@ internal class AppVoiceAssembly(private val context: Context) : VoiceSessionFact
                 effectDispatcher = effectDispatcher,
             )
             cleanup.addLast { dm.close() }
-            cleanup.addLast { navigationInput.unbindTaskCoordinator(dm.tasks) }
-            navigationInput.bindTaskCoordinator(dm.tasks) {
-                dm.conversation.snapshot.value.sessionId
-            }
+            val ports = dm.taskPorts("navigation")
+            cleanup.addLast { navigationInput.unbindTasks(ports) }
+            navigationInput.bindTasks(ports)
             wiring.activate(VoiceSessionWiring.Handlers(
                 playbackEvent = output::acceptPlaybackEvent,
                 isCurrentTurn = dm.conversation::isCurrentRecord,

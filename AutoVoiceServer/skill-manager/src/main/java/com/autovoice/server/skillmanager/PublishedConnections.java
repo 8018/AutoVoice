@@ -6,9 +6,9 @@ import com.autovoice.server.skillmcp.SkillConfig;
 import java.util.*;
 
 /** Resolve the two gateway views against immutable history, never the editable head. */
-record PublishedConnections(SkillPlatformStore store) {
+record PublishedConnections(ReleaseReadView store) {
     List<SkillConfig> read(RuntimeManifest manifest, Map<String, Long> revokedThrough) {
-        store.legacy().requireTransaction();
+        store.requireTransaction();
         var configs = resolve(manifest, revokedThrough);
         var key = key(manifest);
         com.fasterxml.jackson.databind.JsonNode pins;
@@ -39,7 +39,7 @@ record PublishedConnections(SkillPlatformStore store) {
     record Version(String pins, Map<String, Long> revokedThrough) {}
 
     Version version(long seq, String releaseId) {
-        store.legacy().requireTransaction();
+        store.requireTransaction();
         return new Version(store.setting(key(seq, releaseId), null), store.revocationWatermarks());
     }
 

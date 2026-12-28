@@ -123,28 +123,45 @@ export async function fetchSse(url: string, options: FetchSseOptions): Promise<v
     );
   }
   if (!response.ok) throw await apiErrorFromResponse(response);
-  onOpen?.();
   if (!response.body) {
     throw new ApiError("bad_response", response.status, "浏览器不支持流式响应", "response.body is empty");
   }
 
   const reader = response.body.getReader();
+  const cancel = () => {
+    // Some transports leave reader.read() pending after the fetch signal is aborted.
+    void reader.cancel().catch(() => undefined);
+  };
+  signal?.addEventListener("abort", cancel, { once: true });
   const decoder = new TextDecoder();
   const parser = new SseParser();
+  const dispatch = (frames: SseFrame[]) => {
+    for (const frame of frames) {
+      if (signal?.aborted) return;
+      onEvent(frame);
+    }
+  };
   try {
+    if (signal?.aborted) {
+      cancel();
+      return;
+    }
+    onOpen?.();
     for (;;) {
       const { value, done } = await reader.read();
+      if (signal?.aborted) return;
       if (done) break;
       if (value) {
-        for (const frame of parser.push(decoder.decode(value, { stream: true }))) onEvent(frame);
+        dispatch(parser.push(decoder.decode(value, { stream: true })));
       }
     }
     const tail = decoder.decode();
     if (tail) {
-      for (const frame of parser.push(tail)) onEvent(frame);
+      dispatch(parser.push(tail));
     }
-    for (const frame of parser.flush()) onEvent(frame);
+    dispatch(parser.flush());
   } finally {
+    signal?.removeEventListener("abort", cancel);
     try {
       reader.releaseLock();
     } catch {

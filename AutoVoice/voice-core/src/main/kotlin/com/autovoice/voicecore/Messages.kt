@@ -72,16 +72,6 @@ data class Intent(
     /** 未识别意图（兜底路由）标记。 */
     fun isUnknown(): Boolean = intent == INTENT_UNKNOWN
 
-    /**
-     * 车窗开关命令（能力分级 2026-08-15）：端侧命令词只负责车窗打开/关闭，
-     * 端云仲裁器收到此意图直接胜出，不等云端超时。
-     */
-    fun isWindowPower(): Boolean =
-        domain == "window" && (intent == "power_on" || intent == "power_off")
-
-    /** Explicit local dialogue exit. It is a control command, not an LLM conversation reply. */
-    fun isDialogueExit(): Boolean = domain == "conversation" && intent == "exit_dialogue"
-
     /** Local hard-rule candidates enter the arbiter FIFO immediately. */
     // BEGIN generated operations
     fun isImmediateLocalCommand(): Boolean =
@@ -91,11 +81,7 @@ data class Intent(
         (domain == "navigation" && intent == "stop_navigation")
     // END generated operations
 
-    fun isNavigationStop(): Boolean = domain == "navigation" && intent == "stop_navigation"
-
     companion object {
-        /** Exact utterances shared by offline recognition and adopted navigation input. */
-        val STOP_NAVIGATION_COMMANDS = setOf("退出导航", "停止导航", "关闭导航", "结束导航")
         const val INTENT_UNKNOWN = "unknown"
         /** 旧协议未携带 source 时的诊断值；不参与路由、仲裁或轮次判断。 */
         const val SOURCE_UNSPECIFIED = "protocol.unspecified"

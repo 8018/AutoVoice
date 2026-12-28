@@ -26,10 +26,19 @@ class GatewayArchitectureTest {
         Constructor<?> main = VoiceGatewayHandler.class.getConstructor(
                 com.autovoice.server.businesscatalog.speech.OnlineSpeechProvider.class,
                 com.autovoice.server.contracts.dialogue.TtsProvider.class,
-                com.autovoice.server.nlu.NluService.class,
+                TurnRecognizer.class,
                 com.autovoice.server.session.SessionRegistry.class,
                 GatewayOptions.class);
         assertEquals(5, main.getParameterCount());
+    }
+
+    @Test
+    void recognizerImplementationIsNotOnTheGatewaySurface() {
+        for (var c : VoiceGatewayHandler.class.getConstructors()) {
+            for (var type : c.getParameterTypes()) {
+                assertTrue(!type.getName().startsWith("com.autovoice.server.nlu."), c.toString());
+            }
+        }
     }
 
     private static Path locateHandlerSource() {

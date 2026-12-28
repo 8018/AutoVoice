@@ -9,7 +9,7 @@ import com.autovoice.server.app.health.ServiceReadiness;
 import com.autovoice.server.contracts.*;
 import com.autovoice.server.gateway.GatewayOptions;
 import com.autovoice.server.gateway.VoiceGatewayHandler;
-import com.autovoice.server.nlu.NluService;
+import com.autovoice.server.gateway.TurnRecognizer;
 import com.autovoice.server.session.SessionRegistry;
 import com.autovoice.server.speechclassic.ClassicOnlineSpeechProvider;
 import com.fasterxml.jackson.databind.JsonNode;
@@ -45,7 +45,7 @@ class TravelDrainTest {
             var provider = new ClassicOnlineSpeechProvider((pcm, ctx) -> "plan",
                     (text, ctx) -> CompletableFuture.completedFuture(marker()), guide);
             return new VoiceGatewayHandler(provider, (text, ctx) -> Reply.ofAudio("audio/wav", new byte[]{1}),
-                    NluService.NONE, new SessionRegistry(),
+                    TurnRecognizer.NONE, new SessionRegistry(),
                     GatewayOptions.builder().turnTerminalEnabled(true).drainTimeoutMs(2500).build());
         }
         @Bean HealthController health(VoiceGatewayHandler gateway) {

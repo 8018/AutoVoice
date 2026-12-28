@@ -6,7 +6,6 @@ import com.autovoice.server.businesscatalog.speech.OnlineAudioSink;
 
 import com.autovoice.server.businesscatalog.speech.OnlineSpeechProvider;
 import com.autovoice.server.contracts.*;
-import com.autovoice.server.nlu.NluService;
 import com.autovoice.server.session.SessionRegistry;
 import org.junit.jupiter.api.DynamicTest;
 import org.junit.jupiter.api.TestFactory;
@@ -62,7 +61,7 @@ class CaptureBoundaryTest {
             }
         };
         try (var h = new VoiceGatewayHandler(provider, (text, ctx) -> Reply.ofAudio("audio/wav", new byte[]{1}),
-                NluService.NONE, new SessionRegistry(), GatewayOptions.builder().turnTerminalEnabled(terminal).build())) {
+                TurnRecognizer.NONE, new SessionRegistry(), GatewayOptions.builder().turnTerminalEnabled(terminal).build())) {
             var s = open(h);
             receiveAndDrain(h, s, terminalHello(true));
             var sid = parse(s.sent.getFirst()).at("/payload/sessionId").asText();

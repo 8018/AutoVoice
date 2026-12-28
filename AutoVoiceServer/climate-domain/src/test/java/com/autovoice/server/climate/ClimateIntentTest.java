@@ -6,6 +6,31 @@ import org.junit.jupiter.api.Test;
 import static org.junit.jupiter.api.Assertions.*;
 
 class ClimateIntentTest {
+    @Test void sharedBoundariesPreserveOrderAndRejectCorruptResults() throws Exception {
+        var mapper = new ObjectMapper();
+        var cases = mapper.readTree(getClass().getResource("/climate-boundaries.json"));
+        assertFalse(cases.isEmpty());
+        for (var row : cases) {
+            var response = row.get("response");
+            var result = ClimateIntent.decode(response.toString());
+            assertEquals(!response.isEmpty(), result.isPresent(), row.path("name").asText());
+            if (result.isPresent()) {
+                var slots = result.get().slots();
+                assertTrue(ClimateIntent.validSlots(slots));
+                assertEquals(response.get("actions"), mapper.readTree((String) slots.get("actions").value()));
+            }
+            if (row.has("invalidResponse")) {
+                var invalid = row.get("invalidResponse");
+                assertTrue(ClimateIntent.decode(invalid.toString()).isEmpty());
+                assertFalse(ClimateIntent.validSlots(java.util.Map.of("actions",
+                        com.autovoice.server.contracts.SlotValue.stringValue(invalid.get("actions").toString()))));
+            }
+            if (row.has("malformedResponse"))
+                assertThrows(java.io.IOException.class,
+                        () -> ClimateIntent.decode(row.get("malformedResponse").asText()));
+        }
+    }
+
     @Test void legacyGatewayNormalizesToSharedDeviceCandidate() throws Exception {
         var mapper = new ObjectMapper();
         var old = mapper.readTree(getClass().getResource("/gateway-reply-action.json")).at("/payload/intent");

@@ -532,6 +532,53 @@ class QwenOmniSpeechProviderTest {
         assertEquals("invalid-ac", result.reply().candidate().turnId());
     }
 
+    @Test void lateVehicleToolCancelsBufferedAudioWithoutExecuting() throws Exception {
+        server.enqueue(sse(delta("content", "好的"), audio(new byte[24_000]), toolCall("car_control", "{}")));
+        var executions = new AtomicInteger();
+        var bytes = new AtomicInteger();
+        try (var model = provider((name, args) -> { executions.incrementAndGet(); return ""; })) {
+            var result = model.process(new byte[]{1, 2}, context(), "current", new OnlineAudioSink() {
+                public void onChunk(byte[] data) { bytes.addAndGet(data.length); }
+            }).get(2, TimeUnit.SECONDS);
+            assertEquals("请再说一次需要的车辆操作", result.reply().speakText());
+            assertEquals(0, executions.get());
+            assertEquals(0, bytes.get());
+            org.junit.jupiter.api.Assertions.assertNull(result.reply().intent());
+        }
+    }
+
+    @Test void lateSuccessCannotCommitEarlierPcm() throws Exception {
+        checkLateReceipt(delta("content", "，车窗已打开"));
+    }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(strings = {"所有车窗均已关闭", "车窗现在已经打开了", "车窗现已关闭",
+            "已经关闭了", "车窗没有打开，而是已经关闭了您满意吗？", "车窗，已关闭您满意吗？"})
+    void independentTranscriptsCannotCommitEarlierPcm(String transcript) throws Exception {
+        checkLateReceipt("{\"choices\":[{\"delta\":{\"audio\":{\"transcript\":\"" + transcript + "\"}}}]}");
+    }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(strings = {"，所有车窗均已关闭", "，车窗现在已经打开了"})
+    void lateContentCannotCommitEarlierPcm(String text) throws Exception {
+        checkLateReceipt(delta("content", text));
+    }
+
+    private void checkLateReceipt(String frame) throws Exception {
+        server.enqueue(sse(delta("content", "好的"), audio(new byte[24_000]), frame));
+        var leaked = new CopyOnWriteArrayList<String>();
+        try (var model = provider((name, args) -> { throw new AssertionError("no tool execution"); })) {
+            var result = model.process(new byte[]{1, 2}, context(), "current", new OnlineAudioSink() {
+                public void onChunk(byte[] data) { leaked.add("pcm"); }
+                public void onReplyText(String text, boolean last) { leaked.add(text); }
+                public void onComplete(String text, Intent intent) { leaked.add(text); }
+            }).get(2, TimeUnit.SECONDS);
+            assertEquals("请再说一次需要的车辆操作", result.reply().speakText());
+            assertEquals(java.util.List.of(), leaked);
+            org.junit.jupiter.api.Assertions.assertNull(result.reply().data());
+        }
+    }
+
     @Test
     void audioAndHistoryCannotAuthorizeAWindowToolEvenAfterAQuery() throws Exception {
         var history = com.autovoice.server.businesscatalog.BusinessTurn.parse(Map.of(

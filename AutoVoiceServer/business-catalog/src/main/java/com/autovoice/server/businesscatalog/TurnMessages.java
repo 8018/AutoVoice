@@ -1,10 +1,14 @@
 package com.autovoice.server.businesscatalog;
 
+import com.autovoice.server.businesscatalog.context.TaskContext;
+import com.autovoice.server.contracts.dialogue.Reply;
+import com.autovoice.server.contracts.tools.FunctionTool;
 import com.autovoice.server.contracts.RequestMemory;
 import com.autovoice.server.contracts.SessionContext;
 import com.autovoice.server.contracts.TurnContext;
 import com.fasterxml.jackson.databind.ObjectMapper;
 
+import java.util.List;
 import java.util.TreeMap;
 import java.util.function.BiConsumer;
 
@@ -29,6 +33,34 @@ public final class TurnMessages {
     public static boolean deviceNavigationAnswer(TurnContext context, String utteranceId, String text) {
         return context instanceof BusinessTurn turn && turn.turnId().equals(utteranceId) && "navigation".equals(turn.focus())
                 && turn.navigation().containsKey("expectation") && text != null && DEVICE_ANSWER.matcher(text.strip()).matches();
+    }
+
+    /** Platform prompt may change, but the local lifecycle control contract is non-configurable. */
+    private static final String DIALOGUE_CONTROL_POLICY =
+            "\n用户明确要求退出或结束当前语音对话时必须调用 exit_dialogue；"
+                    + "不要用它退出导航或其他业务。";
+
+    public static String textPrompt(SessionContext ctx, List<FunctionTool> enabledTools,
+                                    String prompt, String channelPolicy) {
+        if (prompt == null || prompt.isBlank()) {
+            prompt = ActionPolicy.DEFAULT_PROMPT;
+        }
+        if (enabledTools.stream().anyMatch(t -> VehicleAgentTools.EXIT_DIALOGUE.equals(t.name()))) {
+            prompt += DIALOGUE_CONTROL_POLICY;
+        }
+        if (enabledTools.stream().anyMatch(t -> VehicleAgentTools.PLAN_TRAVEL.equals(t.name()))) {
+            prompt += "\n用户询问城市有什么好玩的、景点推荐、一日游或多日游攻略时，必须调用 plan_travel 识别城市和天数。"
+                    + "泛问有什么好玩的按一天处理，显式填写 days=1。不要把行程攻略请求识别成导航；不要在这一步写攻略。";
+        }
+        prompt += channelPolicy + policy(ctx)
+                + TaskContext.policy(ctx);
+        if (Reply.supportsMarkdown(ctx)) {
+            prompt += "\n最终文本回复用 Markdown，短答直接写自然段。长答用二级标题、短段落和加粗重点，"
+                    + "不用表格、HTML、图片、代码围栏或裸网址。新闻以二级标题点明范围，"
+                    + "每条用加粗小标题、简短正文和独立一行的来源及日期，条目之间空一行。"
+                    + "保持口语简短，不改变工具调用和操作参数格式。";
+        }
+        return prompt;
     }
 
     public static String policy(SessionContext ctx) {

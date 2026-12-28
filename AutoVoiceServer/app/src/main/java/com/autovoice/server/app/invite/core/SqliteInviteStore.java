@@ -2,6 +2,8 @@ package com.autovoice.server.app.invite.core;
 
 import com.autovoice.server.contracts.cost.DeviceIdentity;
 import com.autovoice.server.contracts.invite.InviteDenied;
+import com.autovoice.server.contracts.cost.CostLedger;
+import com.autovoice.server.contracts.invite.DeviceAccess;
 import com.autovoice.server.contracts.invite.InviteStore;
 import com.autovoice.server.contracts.invite.IssuedInvite;
 import com.autovoice.server.contracts.invite.MemberView;
@@ -32,7 +34,7 @@ import java.util.Locale;
 import java.util.Objects;
 import java.util.UUID;
 
-public final class SqliteInviteStore implements InviteStore {
+public final class SqliteInviteStore implements InviteStore, DeviceAccess, CostLedger {
     private static final String ALPHABET = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";
     private static final long DAY = Duration.ofDays(1).toMillis();
     private static final SecureRandom RANDOM = new SecureRandom();

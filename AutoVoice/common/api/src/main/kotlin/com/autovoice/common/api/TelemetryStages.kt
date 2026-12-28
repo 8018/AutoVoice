@@ -1,4 +1,4 @@
-package com.autovoice.common.telemetry
+package com.autovoice.common.api
 
 /**
  * 端侧链路插桩阶段常量（与服务端 telemetry 落库的 stage 字符串一致，见

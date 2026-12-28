@@ -14,7 +14,6 @@ import com.autovoice.server.contracts.dialogue.BusinessDialogue.DialogueEvent;
 import com.autovoice.server.contracts.dialogue.BusinessDialogue.DialogueEventResult;
 import com.autovoice.server.contracts.*;
 import com.autovoice.server.contracts.telemetry.NoopTelemetryRecorder;
-import com.autovoice.server.nlu.*;
 import com.autovoice.server.session.SessionRegistry;
 import com.fasterxml.jackson.databind.*;
 import org.junit.jupiter.api.Test;
@@ -157,7 +156,7 @@ class GatewayBusinessDialogueTest {
         Harness(Port port,Provider provider) throws Exception {
             this.port=port;this.provider=provider;
             handler=new VoiceGatewayHandler(provider,(text,ctx)->Reply.ofAudio("audio/wav",new byte[]{1}),
-                    NluService.NONE,new SessionRegistry(),GatewayOptions.builder()
+                    TurnRecognizer.NONE,new SessionRegistry(),GatewayOptions.builder()
                             .safetyTimeoutMs(1000).asrFailWaitMs(50).nluGraceMs(10)
                             .maxAudioBytes(1920000).recorder(NoopTelemetryRecorder.INSTANCE)
                             .connectionQuota(new ConnectionQuota(8)).helloDeadlineMs(10000).drainTimeoutMs(30000)

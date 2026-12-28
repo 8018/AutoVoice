@@ -1,5 +1,8 @@
 package com.autovoice.business
+import com.autovoice.business.adapters.ConversationDomainAdapter
 import com.autovoice.business.api.*
+import com.autovoice.business.execution.ActionExecutor
+import com.autovoice.business.execution.ActionOutcome
 
 import com.autovoice.business.vehicle.MockVehicleState
 import com.autovoice.voicecore.Intent
@@ -7,6 +10,41 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Test
 
 class DefaultBusinessHandlerTest {
+    @Test fun adapterUsesOnlyTheInjectedExecutorAndHonoursItsOutcome() {
+        val calls = mutableListOf<String>()
+        val changes = mutableListOf<Boolean>()
+        val command = BusinessCommand("turn", Intent(
+            "1.0", "conversation", "enter_chat", emptyMap(), 1.0, "rule.nlu",
+        ))
+        val outcomes = listOf(
+            ActionOutcome.APPLIED to BusinessResult.Status.APPLIED,
+            ActionOutcome.DUPLICATE to BusinessResult.Status.DUPLICATE,
+            ActionOutcome.FAILED to BusinessResult.Status.FAILED,
+            ActionOutcome.INVALID_TURN to BusinessResult.Status.REJECTED,
+        )
+        for ((outcome, status) in outcomes) {
+            val executor = ActionExecutor { id, action ->
+                calls += id
+                if (outcome == ActionOutcome.APPLIED) check(action())
+                outcome
+            }
+            val adapter = ConversationDomainAdapter(executor, changes::add)
+            assertEquals(status, adapter.execute(command).status)
+        }
+        assertEquals(List(4) { "turn" }, calls)
+        assertEquals(listOf(true), changes)
+    }
+
+    @Test fun differentDomainsShareOneClaim() {
+        val gateway = ActionExecutionGateway()
+        val handler = DefaultBusinessHandler(MockVehicleState(), actionGateway = gateway)
+        val conversation = Intent("1.0", "conversation", "enter_chat", emptyMap(), 1.0, "rule.nlu")
+        val news = conversation.copy(domain = "news", intent = "read_briefing")
+        assertEquals(BusinessResult.Status.APPLIED, handler.handle(BusinessCommand("same", conversation)).status)
+        assertEquals(true, gateway.hasClaimed("same"))
+        assertEquals(BusinessResult.Status.DUPLICATE, handler.handle(BusinessCommand("same", news)).status)
+    }
+
     @Test fun `travel business marker starts generation once after business adoption`() {
         val started = mutableListOf<String>()
         val handler = DefaultBusinessHandler(

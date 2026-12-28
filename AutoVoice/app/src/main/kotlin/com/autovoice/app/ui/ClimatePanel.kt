@@ -1,5 +1,6 @@
 package com.autovoice.app.ui
 
+import com.autovoice.app.theme.AutoVoiceColors
 import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -37,7 +38,7 @@ import androidx.compose.ui.unit.dp
 import com.autovoice.business.climate.ClimateAction
 import com.autovoice.business.climate.ClimateAction.*
 import com.autovoice.business.climate.ClimateState
-import com.autovoice.business.vehicle.toDigitsString
+import com.autovoice.business.format.toDigitsString
 
 @Composable
 internal fun ClimatePanel(state: ClimateState, dispatch: (ClimateAction) -> Unit) {

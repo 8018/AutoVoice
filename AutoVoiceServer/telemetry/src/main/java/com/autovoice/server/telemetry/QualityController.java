@@ -11,8 +11,8 @@ import org.springframework.web.bind.annotation.*;
 public class QualityController {
     private final QualityQueryService queries;
 
-    public QualityController(TelemetryService telemetry) {
-        queries = telemetry.qualityQueries();
+    public QualityController(QualityQueryService queries) {
+        this.queries = queries;
     }
 
     @GetMapping("/summary")

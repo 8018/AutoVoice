@@ -15,6 +15,35 @@ import static org.junit.jupiter.api.Assertions.*;
 
 /** Guard the published surface, including type arguments, superclass, throws and protected members. */
 class ServerPublicApiTest {
+
+    @Test void skillConsumerLoadsBuiltinsWithoutBusinessCatalog(@TempDir Path dir) throws Exception {
+        var source = dir.resolve("SkillConsumer.java");
+        Files.writeString(source, """
+                import com.autovoice.server.contracts.skill.DeviceActionCatalog;
+                public class SkillConsumer {
+                    public static String lookup() {
+                        return DeviceActionCatalog.find("builtin-vehicle", "car_control").orElseThrow().description();
+                    }
+                }
+                """);
+        var paths = List.of("contracts", "contracts-tools", "contracts-skill").stream()
+                .map(module -> System.getProperty(PREFIX + module)).toList();
+        assertEquals(0, javax.tools.ToolProvider.getSystemJavaCompiler().run(null, null, null,
+                "-proc:none", "-classpath", String.join(File.pathSeparator, paths), source.toString()));
+        var urls = new ArrayList<java.net.URL>();
+        urls.add(dir.toUri().toURL());
+        for (var path : paths) urls.add(Path.of(path).toUri().toURL());
+        for (var type : List.of(com.fasterxml.jackson.databind.ObjectMapper.class,
+                com.fasterxml.jackson.core.JsonParser.class, com.fasterxml.jackson.annotation.JsonInclude.class))
+            urls.add(type.getProtectionDomain().getCodeSource().getLocation());
+        try (var loader = new java.net.URLClassLoader(urls.toArray(java.net.URL[]::new),
+                ClassLoader.getPlatformClassLoader())) {
+            assertThrows(ClassNotFoundException.class,
+                    () -> loader.loadClass("com.autovoice.server.businesscatalog.VehicleAgentTools"));
+            assertEquals("控制车窗", loader.loadClass("SkillConsumer").getMethod("lookup").invoke(null));
+        }
+    }
+
     private static final String PREFIX = "server.api.";
     private static final Set<String> BOOT = Set.of("app", "skill-manager", "telemetry", "tts-server");
 
@@ -114,7 +143,7 @@ class ServerPublicApiTest {
                 case "capability-navigation" -> Set.of("navigation-domain", "business-catalog").contains(owner);
                 case "speech-classic" -> owner.equals("business-catalog");
                 case "speech-qwen-omni" -> Set.of("agent-loop", "business-catalog").contains(owner);
-                case "gateway" -> Set.of("session", "arbitration", "nlu-gateway", "business-catalog",
+                case "gateway" -> Set.of("session", "arbitration", "business-catalog",
                         "contracts-invite").contains(owner);
                 default -> false;
             };
@@ -277,7 +306,11 @@ class ServerPublicApiTest {
             var calls = dir.resolve("Calls.java");
             Files.writeString(calls, PublicConsumer.source(output));
             var source = dir.resolve("Consumer.java");
-            Files.writeString(source, "class Consumer { Object use() throws Exception { return "
+            String port = module.equals("gateway")
+                    ? "com.autovoice.server.gateway.TurnRecognizer recognition = (turn, text, context) -> "
+                        + "java.util.concurrent.CompletableFuture.completedFuture(java.util.Optional.empty());"
+                    : "";
+            Files.writeString(source, "class Consumer { " + port + " Object use() throws Exception { return "
                     + example(module) + "; } }");
             var compiler = javax.tools.ToolProvider.getSystemJavaCompiler();
             try (var files = compiler.getStandardFileManager(null, null, null)) {
@@ -292,9 +325,13 @@ class ServerPublicApiTest {
                 for (String forbidden : List.of("okhttp3.OkHttpClient", "com.fasterxml.jackson.databind.JsonNode"))
                     if (files.getJavaFileForInput(location, forbidden, kind) != null)
                         failures.add(module + " exports " + forbidden);
+                if (module.equals("gateway") && files.getJavaFileForInput(location,
+                        "com.autovoice.server.nlu.NluService", kind) != null)
+                    failures.add("gateway exports NluService");
                 if (!Set.of("contracts-invite", "gateway").contains(module)) {
                     for (String type : List.of("cost.CostLedger", "cost.CostLedger$Summary", "cost.CostLedger$Quote",
-                            "cost.CostTicket", "cost.DeviceIdentity", "invite.ProviderPricing", "invite.InviteStore"))
+                            "cost.CostTicket", "cost.DeviceIdentity", "invite.ProviderPricing", "invite.InviteStore",
+                            "invite.DeviceAccess"))
                         if (files.getJavaFileForInput(location, "com.autovoice.server.contracts." + type, kind) != null)
                             failures.add(module + " exposes " + type);
                 }

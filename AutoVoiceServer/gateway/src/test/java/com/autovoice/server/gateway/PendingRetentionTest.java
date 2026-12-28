@@ -4,7 +4,6 @@ import com.autovoice.server.businesscatalog.speech.OnlineSpeechProvider;
 import com.autovoice.server.businesscatalog.speech.OnlineSpeechResult;
 import com.autovoice.server.contracts.dialogue.Reply;
 import com.autovoice.server.contracts.SessionContext;
-import com.autovoice.server.nlu.NluService;
 import com.autovoice.server.session.SessionRegistry;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.springframework.http.HttpHeaders;
@@ -117,7 +116,7 @@ class PendingRetentionTest {
 
     private static VoiceGatewayHandler handler(OnlineSpeechProvider provider, long timeout, boolean news) {
         return new VoiceGatewayHandler(provider, (text, ctx) -> Reply.ofAudio("audio/wav", new byte[]{1}),
-                NluService.NONE, new SessionRegistry(),
+                TurnRecognizer.NONE, new SessionRegistry(),
                 GatewayOptions.builder().newsEnabled(news).safetyTimeoutMs(timeout).turnTerminalEnabled(true).build());
     }
 

@@ -1,5 +1,6 @@
 package com.autovoice.voiceengine.arbiter
 
+import com.autovoice.localcommandrules.CandidatePolicy.conflicts
 import com.autovoice.localcommandrules.LocalCommandRules
 import com.autovoice.voicecore.Intent
 import com.autovoice.voicecore.SlotValue
@@ -22,6 +23,20 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Test
 
 class TranscriptArbiterTest {
+    @Test
+    fun onlyStrictCommandsCanVetoOppositeActions() = runBlocking {
+        val close = EngineResult.Cloud(ActionReply(LocalCommandRules.strict("关闭车窗"), "关闭"))
+        val open = EngineResult.Cloud(ActionReply(LocalCommandRules.strict("打开车窗"), "打开"))
+        for (text in listOf("不要打开车窗", "请打开车窗", "车窗打开")) {
+            assertTrue(LocalCommandRules.strict(text).isUnknown())
+            assertEquals("power_on", LocalCommandRules.legacy(text).intent)
+            assertEquals(close, TranscriptArbiter(text).select(close, this))
+        }
+        val arbiter = TranscriptArbiter("打开车窗")
+        assertNull(arbiter.select(close, this))
+        assertEquals(open, arbiter.select(open, this))
+    }
+
     @Test
     fun `final input rules out an unrelated action even if an older server echoes a different command`() = runBlocking {
         val arbiter = TranscriptArbiter()

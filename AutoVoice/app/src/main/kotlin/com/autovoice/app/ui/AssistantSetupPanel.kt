@@ -1,5 +1,6 @@
 package com.autovoice.app.ui
 
+import com.autovoice.app.theme.AutoVoiceColors
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement

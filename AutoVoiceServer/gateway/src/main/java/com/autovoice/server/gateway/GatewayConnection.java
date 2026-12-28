@@ -19,7 +19,6 @@ import com.autovoice.server.contracts.SessionContext;
 import com.autovoice.server.contracts.invite.InviteRecorder;
 import com.autovoice.server.contracts.cost.DeviceIdentity;
 import com.autovoice.server.contracts.telemetry.TelemetryRecorder;
-import com.autovoice.server.nlu.NluService;
 import org.springframework.web.socket.WebSocketSession;
 
 import java.io.ByteArrayOutputStream;
@@ -372,7 +371,7 @@ final class GatewayConnection {
     private final BusinessDialogue businessDialogue;
 
     GatewayConnection(WebSocketSession session, GatewayDownlink downlink, OnlineSpeechProvider online,
-                      BusinessDialogue businessDialogue, NluService nlu, TelemetryRecorder recorder,
+                      BusinessDialogue businessDialogue, TurnRecognizer nlu, TelemetryRecorder recorder,
                       ScheduledExecutorService scheduler, long safetyTimeoutMs, long nluGraceMs,
                       RealtimeChatProvider standalone) {
         this.safetyTimeoutMs = safetyTimeoutMs;

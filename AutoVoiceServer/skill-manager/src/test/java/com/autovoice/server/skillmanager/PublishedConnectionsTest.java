@@ -183,7 +183,7 @@ class PublishedConnectionsTest extends SkillPlatformReleaseFixture {
             assertTrue(service.activeManifest().managedForRuntime());
             assertEquals("manager", service.activeManifest().instanceId());
             if (buildsBeforeFinal < 2) {
-                var evidence = new ReleaseBuildEvidence(store, new PlatformManifests(store, runtime));
+                var evidence = new ReleaseBuildEvidence(ReleaseSnapshots.view(store));
                 var accepted = new ArrayList<String>();
                 store.setSetting("platform_initial_bootstrap", base.contentHash());
                 evidence.addInitialPredecessors(base.contentHash(), accepted);

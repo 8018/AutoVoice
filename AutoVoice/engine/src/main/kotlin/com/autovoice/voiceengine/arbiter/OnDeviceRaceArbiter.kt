@@ -4,10 +4,9 @@ import com.autovoice.voiceengine.api.arbiter.DecisionSink
 import com.autovoice.voiceengine.api.EngineResult
 
 import com.autovoice.voicecore.DecisionEntry
-import com.autovoice.voicecore.Intent
-import com.autovoice.voicecore.NluResult
+import com.autovoice.localcommandrules.CandidatePolicy
 import com.autovoice.safety.ContentRules
-import com.autovoice.voicecore.DeviceCandidate
+import com.autovoice.voicecore.NluResult
 import com.autovoice.voicecore.Reply
 import java.util.LinkedHashMap
 import kotlinx.coroutines.CoroutineDispatcher
@@ -152,16 +151,7 @@ class OnDeviceRaceArbiter(
         immediateReason: String,
     ) {
         if (turnId.isBlank()) return
-        // Only the command grammar has migrated. Other local engines retain their waiting policy.
-        val intent = nlu.intent
-        val normalized = if (intent.isUnknown() || intent.isNavigationStop() || intent.domain == "window" || intent.domain == "conversation") {
-            when (val result = DeviceCandidate.from(turnId, intent).result) {
-                is DeviceCandidate.Action -> nlu.copy(intent = result.intent,
-                    recognizedText = nlu.recognizedText?.takeIf { ContentRules.classify(it) == null })
-                is DeviceCandidate.Error -> nlu.copy(intent = Intent.unknown(intent.domain))
-                DeviceCandidate.Miss -> nlu
-            }
-        } else nlu
+        val normalized = CandidatePolicy.normalize(nlu) { ContentRules.classify(it) == null }
         enqueue(Message.Local(turnId, normalized, admission, immediateReason))
     }
 
@@ -219,10 +209,7 @@ class OnDeviceRaceArbiter(
         val state = stateFor(message.turnId, now)
         if (state.exhausted) return
         val immediateReason = state.immediateLocalReason
-        // A closed vocabulary recognizer can truncate “退出导航” to “退出”.
-        // Give the full cloud transcript the normal preference window in that case.
-        val ambiguousExit = message.nlu.intent.isDialogueExit() && message.nlu.recognizedText?.trim() == "退出"
-        val immediateLocal = message.nlu.intent.isImmediateLocalCommand() && !ambiguousExit
+        val immediateLocal = CandidatePolicy.isImmediate(message.nlu)
         val inCloudWindow = state.cloudPending || now < state.cloudDeadlineMs
         when {
             state.winner != null -> dispatch(

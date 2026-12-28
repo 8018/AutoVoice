@@ -45,7 +45,11 @@ class NavigationModelRequestTest {
             registry.refresh();
             byte[] expected = capture(() -> legacy, prompt);
             assertTrue(json.readTree(expected).at("/messages/0/content").asText().startsWith(prompt));
-            assertTrue(json.readTree(expected).path("tools").toString().contains("resolve_navigation"));
+            var names = new ArrayList<String>();
+            json.readTree(expected).path("tools").forEach(t -> names.add(t.at("/function/name").asText()));
+            assertEquals(1, java.util.Collections.frequency(names, "resolve_navigation"));
+            assertFalse(names.contains("navigate"));
+            assertFalse(names.contains("start_navigation"));
             assertArrayEquals(expected, capture(registry.requestTools("llm", builtin, ""), "wrong version"));
             assertTrue(registry.currentSnapshot().isIdle());
         }

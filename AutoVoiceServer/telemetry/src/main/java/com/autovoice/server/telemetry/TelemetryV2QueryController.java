@@ -38,11 +38,11 @@ public class TelemetryV2QueryController {
 
     private static final Logger log = LoggerFactory.getLogger(TelemetryV2QueryController.class);
 
-    private final TelemetryV2QueryService queries;
-    private final LiveTailBroker broker;
+    private final TelemetryHttpPorts.Queries queries;
+    private final TelemetryV2LivePublisher.Subscriptions broker;
     private final TelemetryProperties properties;
 
-    public TelemetryV2QueryController(TelemetryV2QueryService queries, LiveTailBroker broker,
+    public TelemetryV2QueryController(TelemetryHttpPorts.Queries queries, TelemetryV2LivePublisher.Subscriptions broker,
                                       TelemetryProperties properties) {
         this.queries = queries;
         this.broker = broker;
@@ -147,7 +147,7 @@ public class TelemetryV2QueryController {
             @RequestParam(value = "flavor", required = false) String flavor,
             HttpServletRequest request) {
         SseEmitter emitter = broker.subscribe(device, flavor, queries.recentLiveTurns(device, flavor),
-                rawAuthorized(request));
+                rawAuthorized(request)).emitter();
         return ResponseEntity.ok()
                 .cacheControl(CacheControl.noCache())
                 .header("X-Accel-Buffering", "no")

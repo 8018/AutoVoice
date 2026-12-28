@@ -99,7 +99,19 @@ class VoiceBusinessService(
     private var lastDialogueSnapshot = DialogueSnapshot()
     private var lastFollowUpCapture: String? = null
     private val guard = IdentityGuard()
-    val tasks = TaskCoordinator<Any>(onChanged = ::dispatchTaskChange)
+    private val tasks = TaskCoordinator<Any>(onChanged = ::dispatchTaskChange)
+    internal val activeTask get() = tasks.active
+    @Volatile private var admittedText: Pair<String, String?>? = null
+
+    fun taskPorts(domain: String) = tasks.factory(
+        domain,
+        session = { conversation.snapshot.value.sessionId ?: lastKnownSessionId ?: "disconnected" },
+        acceptsInput = { conversation.snapshot.value.recordId == it },
+        admittedText = { record, session ->
+            admittedText == (record to session) && conversation.snapshot.value.recordId == record
+        },
+    )
+
     private val recordSessions = object : LinkedHashMap<String, String>(64, 0.75f, true) {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, String>?) = size > 64
     }
@@ -178,8 +190,7 @@ class VoiceBusinessService(
     }
 
     @Synchronized
-    override fun onWake(event: WakeEvent) {
-        tasks.abortActive(TaskEndReason.ABORTED)
+    override fun onWake(event: WakeEvent) = tasks.switchSession(TaskEndReason.ABORTED) {
         finishOpenRounds("new_interaction")
         val previous = lastInputZone
         if (previous != null && previous != event.doa) onInputZoneChanged()
@@ -207,6 +218,8 @@ class VoiceBusinessService(
                 engine.startRecognition(zone ?: MONO_INPUT_ZONE)
             }
             if (!admitted) return TextSubmission.BUSY
+            // Capture precedes reservation. Only this admitted text can cross the wake boundary.
+            admittedText = recordId to conversation.snapshot.value.sessionId
             tasks.abortActive(TaskEndReason.REPLACED)
             rememberRecord(recordId)
             onAccepted(recordId)
@@ -237,13 +250,14 @@ class VoiceBusinessService(
                 val zone = event.capture.doa
                 val current = conversation.snapshot.value
                 if (current.state != DialogueState.DORMANT && current.doa != zone) {
-                    if (lastInputZone != null && lastInputZone != zone) {
-                        onInputZoneChanged()
-                        finishOpenRounds("input_zone_changed")
+                    tasks.switchSession(TaskEndReason.ABORTED) {
+                        if (lastInputZone != null && lastInputZone != zone) {
+                            onInputZoneChanged()
+                            finishOpenRounds("input_zone_changed")
+                        }
+                        lastInputZone = zone
+                        conversation.onWake(zone)
                     }
-                    lastInputZone = zone
-                    tasks.abortActive(TaskEndReason.ABORTED)
-                    conversation.onWake(zone)
                 }
                 rememberRecord(recordId)
                 adoptedInput?.capture(recordId)
@@ -358,11 +372,14 @@ class VoiceBusinessService(
         }
     }
 
+    private fun startStream(recordId: String, domain: String): TaskKey? {
+        val sessionId = conversation.snapshot.value.sessionId ?: return null
+        return tasks.startExecuting(sessionId, recordId, domain, recordId, ::ownsEffect)?.key
+    }
+
     private fun beginDocument(recordId: String): Boolean {
         val stream = documents ?: return false
-        if (!conversation.isCurrentRecord(recordId)) return false
-        val sessionId = conversation.snapshot.value.sessionId ?: return false
-        streamingTask = tasks.startExecuting(sessionId, recordId, "document", recordId).key
+        streamingTask = startStream(recordId, "document") ?: return false
         streamingRecordId = recordId
         armDialogueTimeout(conversation.snapshot.value, lastFollowUpCapture)
         onReplyText("正在整理内容…")
@@ -393,9 +410,7 @@ class VoiceBusinessService(
 
     /** A domain-owned stream (for example a generated guide) joins the same single task slot. */
     fun beginExternalStream(recordId: String): Boolean {
-        val sessionId = conversation.snapshot.value.sessionId ?: return false
-        if (!conversation.isCurrentRecord(recordId)) return false
-        val key = tasks.startExecuting(sessionId, recordId, "external_stream", recordId).key
+        val key = startStream(recordId, "external_stream") ?: return false
         externalTaskKey = key
         externalTaskJob?.cancel()
         externalTaskJob = scope.launch {
@@ -443,8 +458,7 @@ class VoiceBusinessService(
         ))
     }
 
-    fun exitCurrentDialogue() {
-        tasks.abortActive(TaskEndReason.CANCELLED)
+    fun exitCurrentDialogue() = tasks.switchSession(TaskEndReason.CANCELLED) {
         adoptedInput?.endInteraction()
         finishOpenRounds("dialogue_exited")
         stopPlaybackByEffect(PlaybackInterruptionReason.INTERACTION_CLOSED)
@@ -468,8 +482,7 @@ class VoiceBusinessService(
         }
     }
 
-    fun resetDialogue(afterReset: (() -> Unit)? = null) {
-        tasks.abortActive(TaskEndReason.CANCELLED)
+    fun resetDialogue(afterReset: (() -> Unit)? = null) = tasks.switchSession(TaskEndReason.CANCELLED) {
         lastInputZone = null
         adoptedInput?.endInteraction()
         finishOpenRounds("dialogue_reset")
@@ -477,7 +490,7 @@ class VoiceBusinessService(
     }
 
     fun close() {
-        tasks.abortActive(TaskEndReason.CANCELLED)
+        tasks.close()
         stopPlaybackByEffect(PlaybackInterruptionReason.INTERACTION_CLOSED)
         conversation.reset()
         streamCompletions.clear()

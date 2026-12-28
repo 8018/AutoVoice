@@ -16,6 +16,9 @@ import okhttp3.mockwebserver.MockResponse;
 import okhttp3.mockwebserver.MockWebServer;
 import org.junit.jupiter.api.Test;
 
+import java.time.Clock;
+import java.util.concurrent.ScheduledFuture;
+import java.util.concurrent.ScheduledThreadPoolExecutor;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CopyOnWriteArrayList;
@@ -162,6 +165,9 @@ class TravelGuideServiceTest {
                 service.cancel(CONTEXT, "u-2");
                 service.admit(CONTEXT, "u-2");
                 assertEquals(0, search.getRequestCount());
+                assertEquals(0, llm.getRequestCount());
+                assertEquals(0, service.pendingExpirations());
+                assertEquals(0, service.activeTasks());
             }
         }
     }
@@ -234,7 +240,7 @@ class TravelGuideServiceTest {
         }
     }
 
-    static final class Document implements OperationSink, OperationSink.Authority {
+    static class Document implements OperationSink, OperationSink.Authority {
         Travel guide;
         final List<String> frames = new CopyOnWriteArrayList<>();
         public Authority cancellationRegistrar() { return this; }
@@ -357,6 +363,409 @@ class TravelGuideServiceTest {
                 assertEquals(List.of("start", "delta", "error"), out.frames);
                 assertTrue(amounts.isEmpty());
             }
+        }
+    }
+
+    @Test void revokedDocumentCannotReceiveBufferedModelFrames() throws Exception {
+        try (var server = new MockWebServer()) {
+            server.enqueue(new MockResponse().setBody("""
+                    data: {"choices":[{"delta":{"content":"first"}}]}
+                    data: {"choices":[{"delta":{"content":"late"}}]}
+                    data: {"choices":[],"usage":{"prompt_tokens":10,"completion_tokens":5,"prompt_cache_hit_tokens":2}}
+                    data: [DONE]
+                    """));
+            try (var service = new TravelGuideService(new OkHttpClient(), "", "model",
+                    "", server.url("/generate").toString())) {
+                var out = new Document() {
+                    @Override public boolean active() { return !frames.contains("delta"); }
+                };
+                service.prepare(travelReply(), "plan", CONTEXT, "u", out);
+                var charges = new CopyOnWriteArrayList<Amount>();
+                out.guide.admit(amount -> charges.add((Amount) amount), quote -> fail())
+                        .toCompletableFuture().get(5, TimeUnit.SECONDS);
+                assertEquals(List.of(new Amount(56_080, 10, 5, 0, 0, 0, 1, 2)), charges);
+                assertEquals(List.of("start", "delta"), out.frames);
+                assertEquals(1, server.getRequestCount());
+                assertEquals(0, service.activeTasks());
+            }
+        }
+    }
+
+    @Test void abortedSearchNeverReservesOrStartsModel() throws Exception {
+        try (var server = new MockWebServer()) {
+            server.enqueue(new MockResponse().setSocketPolicy(okhttp3.mockwebserver.SocketPolicy.NO_RESPONSE));
+            try (var service = new TravelGuideService(new OkHttpClient(), "key", "model",
+                    server.url("/search").toString(), server.url("/generate").toString())) {
+                var out = new Document();
+                service.prepare(travelReply(), "plan", CONTEXT, "u", out);
+                var grants = new AtomicInteger();
+                var done = out.guide.admit(() -> grants.incrementAndGet() > 0);
+                assertEquals("/search", server.takeRequest(5, TimeUnit.SECONDS).getPath());
+                out.guide.cancel();
+                done.toCompletableFuture().get(5, TimeUnit.SECONDS);
+                assertEquals(List.of("start"), out.frames);
+                assertEquals(0, grants.get());
+                assertEquals(1, server.getRequestCount());
+                assertEquals(0, service.pendingExpirations());
+                assertEquals(0, service.activeTasks());
+            }
+        }
+    }
+
+    @Test void truncatedModelKeepsSearchChargeAndDoesNotReplayOrSettleModel() throws Exception {
+        try (var server = new MockWebServer()) {
+            server.enqueue(new MockResponse().setBody("""
+                    {"Response":{"Pages":[]}}
+                    """));
+            server.enqueue(new MockResponse().setBody("""
+                    data: {"choices":[{"delta":{"content":"partial"}}]}
+                    data: {"choices":[],"usage":{"prompt_tokens":10,"completion_tokens":5}}
+                    """));
+            try (var service = new TravelGuideService(new OkHttpClient(), "key", "model",
+                    server.url("/search").toString(), server.url("/generate").toString())) {
+                var out = new Document();
+                service.prepare(travelReply(), "plan", CONTEXT, "u", out);
+                var amounts = new CopyOnWriteArrayList<Amount>();
+                var grants = new AtomicInteger();
+                out.guide.admit(amount -> amounts.add((Amount) amount), quote -> {
+                    grants.incrementAndGet();
+                    return amount -> amounts.add((Amount) amount);
+                }).toCompletableFuture().get(5, TimeUnit.SECONDS);
+                out.guide.admit().toCompletableFuture().get(5, TimeUnit.SECONDS);
+                assertEquals(List.of("start", "delta", "error"), out.frames);
+                assertEquals(1, grants.get());
+                assertEquals(1, amounts.size());
+                assertEquals(50_000_000, amounts.getFirst().nanos());
+                assertEquals(2, server.getRequestCount());
+                assertEquals(0, service.activeTasks());
+            }
+        }
+    }
+
+    private static final class ManualExpiry extends ScheduledThreadPoolExecutor {
+        Runnable alarm;
+        ManualExpiry() { super(1); }
+
+        @Override public ScheduledFuture<?> schedule(Runnable job, long delay, TimeUnit unit) {
+            assertEquals(120, unit.toSeconds(delay));
+            alarm = job;
+            return super.schedule(job, 1, TimeUnit.DAYS);
+        }
+    }
+
+    @Test void expirationAndAdmissionHaveOneWinnerEvenWhenTheAlarmIsAlreadyDispatched() throws Exception {
+        for (boolean expiryWins : List.of(true, false)) {
+            try (var server = new MockWebServer()) {
+                server.enqueue(new MockResponse().setBody("data: [DONE]\n\n"));
+                var timer = new ManualExpiry();
+                try (var service = new TravelGuideService(new OkHttpClient(), "", "", "", "model",
+                        "", server.url("/generate").toString(), Clock.systemUTC(), timer)) {
+                    var out = new Document() {
+                        @Override public boolean active() {
+                            // Fire after lookup but before the admission CAS.
+                            if (expiryWins) timer.alarm.run();
+                            return true;
+                        }
+                        @Override public void onDocument(String operation, String text) {
+                            // Simulate an already dispatched alarm after admission won.
+                            timer.alarm.run();
+                            super.onDocument(operation, text);
+                        }
+                    };
+                    service.prepare(travelReply(), "plan", CONTEXT, "u", out);
+                    assertEquals(1, service.pendingExpirations());
+                    out.guide.admit().toCompletableFuture().get(5, TimeUnit.SECONDS);
+                    assertEquals(expiryWins ? List.of() : List.of("start", "complete"), out.frames);
+                    assertEquals(expiryWins ? 0 : 1, server.getRequestCount());
+                    assertEquals(0, service.activeTasks());
+                    assertEquals(0, service.pendingExpirations());
+                }
+            }
+        }
+    }
+
+    @Test void shutdownDuringOutputCancelsCallAndDropsBufferedTailAndUnclaimedMarker() throws Exception {
+        try (var server = new MockWebServer()) {
+            server.enqueue(new MockResponse().setBody("""
+                    data: {"choices":[{"delta":{"content":"first"}}]}
+                    data: {"choices":[{"delta":{"content":"late"}}]}
+                    data: [DONE]
+                    """));
+            var request = new java.util.concurrent.atomic.AtomicReference<okhttp3.Call>();
+            var client = new OkHttpClient.Builder().addInterceptor(chain -> {
+                request.set(chain.call());
+                return chain.proceed(chain.request());
+            }).build();
+            try (var service = new TravelGuideService(client, "", "model", "", server.url("/").toString())) {
+                var out = new Document() {
+                    @Override public void onDocument(String operation, String text) {
+                        super.onDocument(operation, text);
+                        if ("delta".equals(operation)) service.close();
+                    }
+                };
+                var waiting = new Document();
+                service.prepare(travelReply(), "plan", CONTEXT, "u", out);
+                service.prepare(travelReply(), "plan", CONTEXT, "u", waiting);
+                out.guide.admit().toCompletableFuture().get(5, TimeUnit.SECONDS);
+                waiting.guide.admit().toCompletableFuture().get(5, TimeUnit.SECONDS);
+                assertTrue(request.get().isCanceled());
+                assertEquals(List.of("start", "delta"), out.frames);
+                assertTrue(waiting.frames.isEmpty());
+                assertEquals(1, server.getRequestCount());
+                assertEquals(0, service.activeTasks());
+                assertEquals(0, service.pendingExpirations());
+            }
+        }
+    }
+
+    @Test void fixedClockSignsSearchAndBoundsSourcesAndMarkdown() throws Exception {
+        try (var server = new MockWebServer()) {
+            var pages = java.util.stream.IntStream.rangeClosed(1, 9)
+                    .mapToObj(i -> Map.of("url", "https://example.org/" + i, "passage", "page " + i)).toList();
+            server.enqueue(new MockResponse().setBody(JSON.writeValueAsString(Map.of("Response", Map.of("Pages", pages)))));
+            String frame = JSON.writeValueAsString(Map.of("choices", List.of(Map.of("delta", Map.of("content", "文".repeat(24_001))))));
+            server.enqueue(new MockResponse().setBody("data: " + frame + "\n\ndata: [DONE]\n\n"));
+            var clock = Clock.fixed(java.time.Instant.ofEpochSecond(1_800_000_000L), java.time.ZoneOffset.UTC);
+            try (var service = new TravelGuideService(new OkHttpClient(), "", "id", "secret", "model",
+                    server.url("/search").toString(), server.url("/generate").toString(), clock, new ManualExpiry())) {
+                var length = new AtomicInteger();
+                var out = new Document() {
+                    @Override public void onDocument(String operation, String text) {
+                        if ("delta".equals(operation)) length.addAndGet(text.length());
+                        super.onDocument(operation, text);
+                    }
+                };
+                service.prepare(travelReply(), "plan", CONTEXT, "u", out);
+                out.guide.admit(() -> true).toCompletableFuture().get(5, TimeUnit.SECONDS);
+                assertEquals(List.of("start", "delta", "complete"), out.frames);
+                assertEquals(24_000, length.get());
+                assertEquals(2, server.getRequestCount());
+                assertEquals("1800000000", server.takeRequest().getHeader("X-TC-Timestamp"));
+                String prompt = server.takeRequest().getBody().readUtf8();
+                assertTrue(prompt.contains("page 8"));
+                assertFalse(prompt.contains("page 9"));
+            }
+        }
+    }
+
+    private static final class Pause {
+        final CountDownLatch entered = new CountDownLatch(1);
+        final CountDownLatch resume = new CountDownLatch(1);
+
+        void block() {
+            entered.countDown();
+            // shutdownNow interrupts the generator. Simulate an authority that returns
+            // its previously sampled result even if cancellation interrupted the wait.
+            boolean interrupted = false;
+            try {
+                for (;;) {
+                    try {
+                        assertTrue(resume.await(10, TimeUnit.SECONDS));
+                        return;
+                    } catch (InterruptedException shutdown) {
+                        interrupted = true;
+                    }
+                }
+            } finally {
+                if (interrupted) Thread.currentThread().interrupt();
+            }
+        }
+    }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(booleans = {false, true})
+    void racingCancellationDuringDeltaAuthorityCheck(boolean close) throws Exception {
+        var pause = new Pause();
+        var responding = new java.util.concurrent.atomic.AtomicBoolean();
+        var client = new OkHttpClient.Builder().addInterceptor(chain -> {
+            var response = chain.proceed(chain.request());
+            responding.set(true);
+            return response;
+        }).build();
+        try (var server = new MockWebServer();
+             var service = new TravelGuideService(client, "", "model", "", server.url("/").toString())) {
+            server.enqueue(new MockResponse().setBody("""
+                    data: {"choices":[{"delta":{"content":"late"}}]}
+                    data: [DONE]
+                    """));
+            var out = new Document() {
+                @Override public boolean active() {
+                    if (responding.compareAndSet(true, false)) pause.block();
+                    return true;
+                }
+            };
+            service.prepare(travelReply(), "plan", CONTEXT, "u", out);
+            var done = out.guide.admit();
+            try {
+                assertTrue(pause.entered.await(5, TimeUnit.SECONDS));
+                if (close) service.close();
+                else out.guide.cancel();
+            } finally {
+                pause.resume.countDown();
+            }
+            done.toCompletableFuture().get(5, TimeUnit.SECONDS);
+            assertEquals(List.of("start"), out.frames);
+            assertEquals(1, server.getRequestCount());
+            assertEquals(0, service.activeTasks());
+            assertEquals(0, service.pendingExpirations());
+        }
+    }
+
+    @Test void racingCloseBeforeAuthorityRegistersMustRejectAdmissionAsBusy() throws Exception {
+        var pause = new Pause();
+        var out = new Document() {
+            @Override public boolean prepareTravel(Travel operation, Runnable register) {
+                pause.block();
+                return super.prepareTravel(operation, register);
+            }
+        };
+        try (var server = new MockWebServer();
+             var service = new TravelGuideService(new OkHttpClient(), "key", "model",
+                     server.url("/search").toString(), server.url("/generate").toString())) {
+            var pending = java.util.concurrent.CompletableFuture.runAsync(
+                    () -> service.prepare(travelReply(), "plan", CONTEXT, "u", out));
+            try {
+                assertTrue(pause.entered.await(5, TimeUnit.SECONDS));
+                service.close();
+            } finally {
+                pause.resume.countDown();
+            }
+            pending.get(5, TimeUnit.SECONDS);
+            out.guide.admit().toCompletableFuture().get(5, TimeUnit.SECONDS);
+            assertEquals(List.of("error"), out.frames);
+            assertEquals(ProviderPricing.TRAVEL, out.guide.firstQuote());
+            assertEquals(0, server.getRequestCount());
+            assertEquals(0, service.activeTasks());
+            assertEquals(0, service.pendingExpirations());
+        }
+    }
+
+    @Test void racingShutdownMustRevokeBeforeCancelLosesTheGuideHandle() throws Exception {
+        var shutdown = new Pause();
+        var response = new Pause();
+        var timer = new ScheduledThreadPoolExecutor(1) {
+            @Override public List<Runnable> shutdownNow() {
+                shutdown.block();
+                return super.shutdownNow();
+            }
+        };
+        var request = new java.util.concurrent.atomic.AtomicReference<okhttp3.Call>();
+        var client = new OkHttpClient.Builder().addInterceptor(chain -> {
+            request.set(chain.call());
+            var result = chain.proceed(chain.request());
+            response.block();
+            return result;
+        }).build();
+        try (var server = new MockWebServer();
+             var service = new TravelGuideService(client, "", "", "", "model", "",
+                     server.url("/").toString(), Clock.systemUTC(), timer)) {
+            server.enqueue(new MockResponse().setBody("""
+                    data: {"choices":[{"delta":{"content":"late"}}]}
+                    data: [DONE]
+                    """));
+            var out = new Document();
+            service.prepare(travelReply(), "plan", CONTEXT, "u", out);
+            service.prepare(travelReply(), "waiting", CONTEXT, "pending", new Document());
+            var done = out.guide.admit();
+            try {
+                assertTrue(response.entered.await(5, TimeUnit.SECONDS));
+                assertEquals(1, service.pendingExpirations());
+                var closing = java.util.concurrent.CompletableFuture.runAsync(service::close);
+                try {
+                    assertTrue(shutdown.entered.await(5, TimeUnit.SECONDS));
+                    assertEquals(0, service.activeTasks());
+                    out.guide.cancel();
+                    response.resume.countDown();
+                    done.toCompletableFuture().get(5, TimeUnit.SECONDS);
+                    assertEquals(List.of("start"), out.frames);
+                } finally {
+                    shutdown.resume.countDown();
+                    closing.get(5, TimeUnit.SECONDS);
+                }
+                assertTrue(request.get().isCanceled());
+                assertEquals(1, server.getRequestCount());
+                assertEquals(0, service.pendingExpirations());
+            } finally {
+                response.resume.countDown();
+                shutdown.resume.countDown();
+            }
+        }
+    }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(strings = {"cancel", "close", "busy"})
+    void saturatedPoolKeepsBusyOutputRevocableUntilDelivery(String action) throws Exception {
+        var held = new Pause();
+        var emitting = new Pause();
+        var started = new CountDownLatch(4);
+        var jobs = new java.util.ArrayList<java.util.concurrent.CompletableFuture<Void>>();
+        try (var server = new MockWebServer();
+             var service = new TravelGuideService(new OkHttpClient(), "", "model", "", server.url("/").toString())) {
+            try {
+                // Hold all four workers at the first frame and fill all 24 queue slots.
+                for (int i = 0; i < 28; i++) {
+                    var blocker = new Document() {
+                        @Override public void onDocument(String operation, String text) {
+                            started.countDown();
+                            held.block();
+                        }
+                    };
+                    service.prepare(travelReply(), "plan", CONTEXT, "u", blocker);
+                    jobs.add(blocker.guide.admit().toCompletableFuture());
+                }
+                assertTrue(started.await(5, TimeUnit.SECONDS));
+                var out = new Document() {
+                    final AtomicInteger checks = new AtomicInteger();
+                    @Override public boolean active() {
+                        // Admission checks first. Pause the subsequent busy frame.
+                        if (checks.incrementAndGet() == 2) emitting.block();
+                        return true;
+                    }
+                };
+                service.prepare(travelReply(), "plan", CONTEXT, "u", out);
+                var done = java.util.concurrent.CompletableFuture.runAsync(
+                        () -> out.guide.admit().toCompletableFuture().join());
+                assertTrue(emitting.entered.await(5, TimeUnit.SECONDS));
+                if ("cancel".equals(action)) out.guide.cancel();
+                if ("close".equals(action)) service.close();
+                emitting.resume.countDown();
+                done.get(5, TimeUnit.SECONDS);
+                assertEquals("busy".equals(action) ? List.of("error") : List.of(), out.frames);
+                assertEquals("close".equals(action) ? 0 : 28, service.activeTasks());
+            } finally {
+                emitting.resume.countDown();
+                service.close();
+                held.resume.countDown();
+            }
+            for (var job : jobs) job.get(5, TimeUnit.SECONDS);
+            assertEquals(0, server.getRequestCount());
+            assertEquals(0, service.activeTasks());
+            assertEquals(0, service.pendingExpirations());
+        }
+    }
+
+    @Test void legacyReplacementRevokesOnlyOldGenerationAndIgnoresItsLateCallbacks() {
+        var callbacks = new java.util.ArrayList<Runnable>();
+        OperationSink sink = () -> callbacks::add;
+        var timer = new ManualExpiry();
+        try (var registry = new TravelTasks(timer, ProviderPricing.TRAVEL, task -> fail())) {
+            var old = new TravelTasks.Task("北京", 2, "plan", CONTEXT, sink);
+            var current = new TravelTasks.Task("北京", 2, "new", CONTEXT, sink);
+            registry.register(old, "u");
+            var lateExpiry = timer.alarm;
+            registry.register(current, "u");
+            assertFalse(old.active());
+            assertTrue(old.expiration.isCancelled());
+            callbacks.getFirst().run();
+            lateExpiry.run();
+            assertTrue(current.active());
+            assertEquals(1, registry.activeTasks());
+            assertEquals(1, registry.pendingExpirations());
+            registry.cancel(null, "u");
+            assertFalse(current.active());
+            assertTrue(current.expiration.isCancelled());
+            assertEquals(0, registry.activeTasks());
+            assertEquals(0, registry.pendingExpirations());
         }
     }
 

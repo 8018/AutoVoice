@@ -4,6 +4,16 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Test
 
 class DevicePriorityTest {
+    @Test
+    fun exactStopVocabularyAndInvalidCandidates() {
+        assertEquals(setOf("退出导航", "停止导航", "关闭导航", "结束导航"), DeviceCommand.STOP_NAVIGATION_COMMANDS)
+        val action = Intent("1.0", "window", "power_off", emptyMap(), 1.0, "rule.nlu")
+        for (bad in listOf(action.copy(schemaVersion = "2.0"), action.copy(confidence = Double.NaN),
+                action.copy(confidence = -0.1), action.copy(confidence = 1.1))) {
+            assertEquals("invalid_result", (DeviceCandidate.from("turn", bad).result as DeviceCandidate.Error).code)
+        }
+    }
+
     // Independent of the catalog and generator. Cross every name with every domain.
     private val commands = mapOf(
         "climate" to listOf("apply", "power_on", "power_off", "set_temperature"),
@@ -29,9 +39,10 @@ class DevicePriorityTest {
                     val exit = id == "conversation.exit_dialogue"
                     val stop = id == "navigation.stop_navigation"
                     val immediate = window || exit || stop
-                    assertEquals(window, input.isWindowPower(), "isWindowPower $case")
-                    assertEquals(exit, input.isDialogueExit(), "isDialogueExit $case")
-                    assertEquals(stop, input.isNavigationStop(), "isNavigationStop $case")
+                    assertEquals(id == "window.power_on", DeviceCommand.WINDOW_POWER_ON.matches(input), case)
+                    assertEquals(id == "window.power_off", DeviceCommand.WINDOW_POWER_OFF.matches(input), case)
+                    assertEquals(exit, DeviceCommand.CONVERSATION_EXIT_DIALOGUE.matches(input), "isDialogueExit $case")
+                    assertEquals(stop, DeviceCommand.NAVIGATION_STOP_NAVIGATION.matches(input), "isNavigationStop $case")
                     assertEquals(immediate, input.isImmediateLocalCommand(), "priority $case")
 
                     val result = DeviceCandidate.from("turn", input).result

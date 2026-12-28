@@ -5,10 +5,10 @@ import com.autovoice.server.businesscatalog.speech.OnlineAudioSink;
 import com.autovoice.server.businesscatalog.speech.OperationSink;
 import com.autovoice.server.businesscatalog.speech.OnlineSpeechProvider;
 import com.autovoice.server.businesscatalog.speech.OnlineSpeechStream;
+import com.autovoice.server.businesscatalog.ActionPolicy;
 import com.autovoice.server.businesscatalog.context.RequestLocation;
 import com.autovoice.server.contracts.SessionContext;
 import com.autovoice.server.contracts.telemetry.TelemetryRecorder;
-import com.autovoice.server.nlu.NluService;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -56,7 +56,7 @@ final class GatewayTurnCoordinator {
                 new GatewayConnection.Operations(st));
     }
 
-    GatewayTurnCoordinator(GatewayDownlink downlink, OnlineSpeechProvider online, NluService nlu,
+    GatewayTurnCoordinator(GatewayDownlink downlink, OnlineSpeechProvider online, TurnRecognizer nlu,
                            GatewayTextEndpoint textEndpoint, GatewayStreamEndpoint streams,
                            GatewayHandshakeHandler connections, GatewayDialogueEndpoint dialogueEndpoint,
                            BusinessDialogue businessDialogue, TelemetryRecorder recorder,
@@ -203,7 +203,7 @@ final class GatewayTurnCoordinator {
             registration = st.turns.replaceCapture(identity);
             if (registration.ref() != null) {
                 st.realtimeChat.admitted(registration.ref());
-                context = streams.attachNews(st, context, registration.permit());
+                context = ActionPolicy.beginTurn(streams.attachNews(st, context, registration.permit()));
                 var owner = claim(st, registration.ref(), context, registration.permit(), legacy);
                 st.owners.put(registration.ref(), owner);
                 previous = st.capture;
