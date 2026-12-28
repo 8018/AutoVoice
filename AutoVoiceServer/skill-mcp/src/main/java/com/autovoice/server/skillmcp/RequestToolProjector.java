@@ -284,8 +284,11 @@ final class RequestToolProjector {
                 SelectorToolInjector.GET.equals(t.name()) || SelectorToolInjector.EXECUTE.equals(t.name()))) return fallback;
         var tools = ToolSchemaCompactor.compact(raw);
         var owners = Map.copyOf(bindings);
+        var weather = owners.get(ReadEvidence.W);
         var turn = new VerifiedReadTurn(q, tools, policy.clock().instant(), policy.observe(),
-                name -> owners.containsKey(name) && authorization.allows(current, owners.get(name), policy));
+                name -> owners.containsKey(name) && authorization.allows(current, owners.get(name), policy),
+                weather != null && policy.dayNightForecasts().contains(weather.source())
+                        ? ReadEvidence.ForecastFormat.DAY_NIGHT : ReadEvidence.ForecastFormat.DAILY);
         return new ReadView(tools, owners, turn);
     }
 

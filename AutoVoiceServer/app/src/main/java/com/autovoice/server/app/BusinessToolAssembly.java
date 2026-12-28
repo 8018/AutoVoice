@@ -27,6 +27,8 @@ public final class BusinessToolAssembly {
     /** Only server settings can approve a live parser and its exact source/tool revisions. */
     public record ReadSettings(String verification, boolean independentReads, boolean weekdayCondition,
                                Set<ReadPolicy.Source> approved) {
+        private static final Set<ReadPolicy.Source> DAY_NIGHT_FORECASTS = Set.of(
+                new ReadPolicy.Source("amap-maps", 1, "maps_weather", 1));
         public static final ReadSettings OFF = new ReadSettings("off", false, false, Set.of());
 
         public ReadSettings {
@@ -42,7 +44,7 @@ public final class BusinessToolAssembly {
 
         public ReadPolicy policy(Clock clock, boolean replay) {
             return replay && approved.isEmpty() ? ReadPolicy.replay(verification, independentReads, weekdayCondition, clock)
-                    : new ReadPolicy(verification, independentReads, weekdayCondition, clock, approved);
+                    : new ReadPolicy(verification, independentReads, weekdayCondition, clock, approved, DAY_NIGHT_FORECASTS);
         }
     }
 

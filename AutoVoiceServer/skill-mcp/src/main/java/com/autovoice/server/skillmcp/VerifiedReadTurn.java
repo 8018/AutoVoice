@@ -16,6 +16,7 @@ final class VerifiedReadTurn implements ReadTurn {
     private final Instant anchor;
     private final boolean observeOnly;
     private final Predicate<String> authorized;
+    private final ForecastFormat weatherFormat;
     private final Map<String,Evidence> facts = new HashMap<>();
     private final Set<String> attempted = new HashSet<>();
     private final Set<String> seenIds = new HashSet<>();
@@ -27,6 +28,12 @@ final class VerifiedReadTurn implements ReadTurn {
 
     VerifiedReadTurn(Questions questions, List<FunctionTool> tools, Instant anchor, boolean observeOnly,
                      Predicate<String> authorized) {
+        this(questions, tools, anchor, observeOnly, authorized, ForecastFormat.DAILY);
+    }
+
+    VerifiedReadTurn(Questions questions, List<FunctionTool> tools, Instant anchor, boolean observeOnly,
+                     Predicate<String> authorized, ForecastFormat weatherFormat) {
+        this.weatherFormat = weatherFormat;
         this.q = questions;
         this.tools = List.copyOf(tools);
         this.anchor = anchor;
@@ -133,7 +140,7 @@ final class VerifiedReadTurn implements ReadTurn {
                 continue;
             }
             var result = inspect(call.name(), call.boundArgs(), outcome.content(), anchor,
-                    D.equals(key) ? q.dateOffset() : q.weatherOffset(), q.compareHigh());
+                    D.equals(key) ? q.dateOffset() : q.weatherOffset(), q.compareHigh(), weatherFormat);
             feedback.put(call.id(), result.coverage() == Coverage.VERIFIED
                     ? result.reason() + " " + result.target() + " " + (D.equals(key) ? weekday(result.target())
                         : key + " " + (q.compareHigh() ? result.high() + "℃" : result.condition()))
