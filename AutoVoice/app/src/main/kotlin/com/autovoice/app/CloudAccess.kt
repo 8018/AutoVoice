@@ -12,12 +12,15 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.update
 
 internal data class CloudStatus(
-    val message: String = "",
+    private val notice: String = "",
+    val sessionError: String? = null,
     val input: Boolean = false,
     val busy: Boolean = false,
     val diagnostic: Boolean = false,
     val audio: Boolean = false,
-)
+) {
+    val message get() = sessionError?.let(::accessHint) ?: notice
+}
 
 /** Owned by the voice runtime. Consent lasts only until the online session ends. */
 internal class CloudAccess(
@@ -55,9 +58,16 @@ internal class CloudAccess(
     }
 
     private fun online(invite: InviteClient?) {
-        active = CloudSession(invite, invite?.deviceId) { session, code ->
-            scope.launch { failure(session, code.lowercase()) }
-        }
+        active = CloudSession(invite, invite?.deviceId,
+            onReady = { session ->
+                scope.launch {
+                    if (session === active) status.update {
+                        if (it.sessionError == "network_error") it.copy(sessionError = null) else it
+                    }
+                }
+            },
+            failure = { session, code -> scope.launch { failure(session, code.lowercase()) } },
+        )
         status.value = CloudStatus()
         switch(DemoMode.DEMO_FULL)
     }
@@ -103,7 +113,7 @@ internal class CloudAccess(
             "bad_auth", "session_recover_denied",
             "network_error", "invalid_token", "invalid_proof", "key_unavailable",
             "service_error", "redirect_rejected", "invalid_ticket",
-            "invalid_response" -> status.update { it.copy(message = accessHint(code)) }
+            "invalid_response" -> status.update { it.copy(sessionError = code) }
         }
     }
 
@@ -128,6 +138,7 @@ internal class CloudAccess(
 internal class CloudSession(
     val invite: InviteClient?,
     val deviceId: String?,
+    private val onReady: (CloudSession) -> Unit,
     private val failure: (CloudSession, String) -> Unit,
 ) {
     @Volatile var telemetry: TelemetryClient? = null
@@ -149,20 +160,23 @@ internal class CloudSession(
         setConsent(false, false)
     }
 
+    fun gatewayReady() = onReady(this)
+
     fun error(code: String) = failure(this, code)
 
-    private suspend fun <T> request(block: suspend InviteClient.() -> T): T {
+    private suspend fun <T> request(voice: Boolean = false, block: suspend InviteClient.() -> T): T {
         val client = checkNotNull(invite)
         check(!retired && deviceId == client.deviceId)
         return try {
             client.block().also { check(!retired && deviceId == client.deviceId) }
         } catch (e: InviteException) {
-            error(e.code)
+            // Optional diagnostics use separate credentials and can fail while voice is connected.
+            if (voice || e.code != "network_error") error(e.code)
             throw e
         }
     }
 
-    suspend fun ticket() = request { this.ticket() }
+    suspend fun ticket() = request(voice = true) { this.ticket() }
     suspend fun headers(method: String, url: String): UploadHeaders {
         val initial = request { uploadHeaders(method, url) }
         val current = { !retired && deviceId == invite?.deviceId && initial.current() }
