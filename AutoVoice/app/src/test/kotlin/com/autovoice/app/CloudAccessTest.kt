@@ -11,15 +11,94 @@ class CloudAccessTest {
     private class Device : InviteClient {
         override var deviceId: String? = null
         var activations = 0
+        var ticketError: String? = null
+        var uploadError: String? = null
         override suspend fun activate(code: String, alias: String): String {
             if (code != "valid") throw InviteException("invite_invalid")
             activations++
             deviceId = "registered"
             return "registered"
         }
-        override suspend fun ticket() = VoiceTicket(checkNotNull(deviceId), "single")
-        override suspend fun uploadHeaders(method: String, url: String) = UploadHeaders(mapOf("DPoP" to "fresh"))
+        override suspend fun ticket(): VoiceTicket {
+            ticketError?.let { throw InviteException(it) }
+            return VoiceTicket(checkNotNull(deviceId), "single")
+        }
+        override suspend fun uploadHeaders(method: String, url: String): UploadHeaders {
+            uploadError?.let { throw InviteException(it) }
+            return UploadHeaders(mapOf("DPoP" to "fresh"))
+        }
         override fun clear() { deviceId = null }
+    }
+
+    private suspend fun CoroutineScope.online(device: Device): CloudAccess {
+        device.deviceId = "registered"
+        val access = CloudAccess(this, "https://example.invalid", "", { device }, {})
+        access.select(DemoMode.DEMO_FULL)
+        withTimeout(3000) { access.status.first { !it.busy } }
+        return access
+    }
+
+    @Test fun diagnosticNetworkFailureDoesNotReportVoiceOffline() = runBlocking {
+        val device = Device().apply { uploadError = "network_error" }
+        val access = online(device)
+        access.consent(true, false)
+        val session = checkNotNull(access.active)
+        val failure = runCatching { session.headers("POST", "https://example.invalid/api/telemetry/events") }
+        assertEquals("network_error", (failure.exceptionOrNull() as InviteException).code)
+        yield()
+        assertTrue(access.status.value.message.isBlank(), access.status.value.message)
+        assertSame(session, access.active)
+        assertTrue(access.status.value.diagnostic)
+    }
+
+    @Test fun gatewayReadyClearsOnlyTheRecoveredVoiceFailureAndKeepsConsent() = runBlocking {
+        val device = Device().apply { ticketError = "network_error" }
+        val access = online(device)
+        val session = checkNotNull(access.active)
+        access.consent(true, true)
+        val failure = runCatching { session.ticket() }
+        assertEquals("network_error", (failure.exceptionOrNull() as InviteException).code)
+        yield()
+        val warning = access.status.value.message
+        assertTrue(warning.contains("网络"))
+        device.ticketError = null
+        session.ticket()
+        yield()
+        assertEquals(warning, access.status.value.message, "A ticket alone does not complete the handshake")
+        session.gatewayReady()
+        yield()
+        assertTrue(access.status.value.message.isBlank(), access.status.value.message)
+        assertSame(session, access.active)
+        assertTrue(access.status.value.diagnostic && access.status.value.audio)
+        session.error("NETWORK_ERROR")
+        yield()
+        assertEquals(warning, access.status.value.message)
+    }
+
+    @Test fun retiredGatewayCannotClearNewSessionsErrorAndReadyCannotHideRevocation() = runBlocking {
+        val access = online(Device())
+        val old = checkNotNull(access.active)
+        access.select(DemoMode.DEMO_OFFLINE)
+        access.select(DemoMode.DEMO_FULL)
+        withTimeout(3000) { access.status.first { !it.busy } }
+        val current = checkNotNull(access.active)
+        current.error("NETWORK_ERROR")
+        old.gatewayReady()
+        yield()
+        assertTrue(access.status.value.message.contains("网络"))
+        current.error("BAD_AUTH")
+        yield()
+        val authError = access.status.value.message
+        assertTrue(authError.contains("授权"))
+        current.gatewayReady()
+        yield()
+        assertEquals(authError, access.status.value.message)
+        current.error("DEVICE_REVOKED")
+        withTimeout(3000) { access.status.first { it.input } }
+        current.gatewayReady()
+        yield()
+        assertTrue(access.status.value.input && access.status.value.message.contains("失效"))
+        assertNull(access.active)
     }
 
     @Test fun activationRestoreConsentAndRevocation() = runBlocking {

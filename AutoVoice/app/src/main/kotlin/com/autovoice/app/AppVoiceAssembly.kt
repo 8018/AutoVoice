@@ -136,7 +136,11 @@ internal class AppVoiceAssembly(private val context: Context) : VoiceSessionFact
 
         private fun createEngine(gateway: Gateway): EngineBindings {
             val voice = VoiceEngineFactory.create(context, EnginePlatformPorts(
-                gateway.owner.recognitionLeases(gateway.telemetry::onSessionId), gateway.telemetry.engineTelemetry(), reporting, callbacks.sink, BuildConfig.DEBUG,
+                gateway.owner.recognitionLeases { sessionId ->
+                    request.cloudSession?.gatewayReady()
+                    gateway.telemetry.onSessionId(sessionId)
+                },
+                gateway.telemetry.engineTelemetry(), reporting, callbacks.sink, BuildConfig.DEBUG,
                 onRenderSink = wiring::bindRenderSink,
                 onReset = { wiring.dispatch { callbacks.onReset() } },
                 onFollowUpUnavailable = { window -> wiring.dispatch { callbacks.onFollowUpUnavailable(window) } },
